@@ -422,6 +422,19 @@ body.is-muted .icon-btn {
     linear-gradient(180deg, rgba(8, 13, 26, 0.66) 0%, rgba(8, 13, 26, 0.12) 24%, transparent 46%, transparent 60%, rgba(8, 12, 22, 0.74) 100%);
 }
 
+/* Masking layer: keeps the logo readable over the live attract match and
+   darkens the frame edges without flattening the centre of the arena. */
+.menu-screen::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(78% 68% at 14% 7%, rgba(0, 0, 0, 0.86) 0%, rgba(0, 0, 0, 0.5) 40%, transparent 74%),
+    radial-gradient(118% 100% at 50% 52%, transparent 42%, rgba(0, 0, 0, 0.78) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.72) 0%, transparent 28%, transparent 60%, rgba(0, 0, 0, 0.88) 100%);
+}
+
 .menu-top {
   position: absolute;
   top: 0;
@@ -1504,8 +1517,6 @@ body.is-muted .icon-btn {
   justify-content: center;
   padding: 20px;
   background: rgba(6, 10, 20, 0.56);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
   pointer-events: auto;
   opacity: 1;
   visibility: visible;

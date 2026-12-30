@@ -27,6 +27,7 @@ export class AudioEngine {
     this._lastGuard = 0;
     this._lastWall = 0;
     this.unlocked = false;
+    this._cleanupTimers = new Set();
   }
 
   /** Create the audio graph. Safe to call multiple times. */
@@ -247,7 +248,7 @@ export class AudioEngine {
       noise.start();
       osc.start();
       shimmer.start();
-      this.spinVoices.set(id, { panner, bp, nGain, osc, lp, oGain, shimmer, shGain });
+      this.spinVoices.set(id, { panner, bp, nGain, osc, lp, oGain, shimmer, shGain, active: false, lastUpdate: -1 });
     } catch (err) {
       console.warn('[audio] spin voice failed', err);
     }
@@ -264,7 +265,15 @@ export class AudioEngine {
     if (!v) return;
     try {
       const now = this.ctx.currentTime;
-      const active = s.active && !this.paused;
+      const active = !!(s.active && !this.paused);
+      // Only push parameter automation ~20 Hz, and stop entirely once silent.
+      if (!active) {
+        if (!v.active) return;
+      } else if (v.active && now - v.lastUpdate < 0.05) {
+        return;
+      }
+      v.active = active;
+      v.lastUpdate = now;
       const frac = clamp(s.frac || 0, 0, 1);
       const aliveK = s.alive ? 1 : 0.08;
       const rushK = s.rushing ? 1.45 : 1;
@@ -302,13 +311,40 @@ export class AudioEngine {
     g.exponentialRampToValueAtTime(Math.max(0.0001, sustain), t0 + attack + decay);
   }
 
-  _panner(pan, dest) {
+  _panner(pan, dest, cleanup) {
     const ctx = this.ctx;
     if (!ctx.createStereoPanner) return dest;
     const p = ctx.createStereoPanner();
     p.pan.value = clamp(pan || 0, -1, 1);
     p.connect(dest);
+    cleanup?.push(p);
     return p;
+  }
+
+  /**
+   * Disconnect a one-shot synth graph as soon as its source ends. Without this
+   * every clash leaves its panner/filter/gain nodes wired to the SFX bus forever,
+   * so a full match slowly grows the audio graph until it starts glitching.
+   */
+  _releaseOnEnd(source, nodes) {
+    source.onended = () => {
+      for (let i = 0; i < nodes.length; i++) {
+        try {
+          nodes[i].disconnect();
+        } catch {
+          /* already disconnected */
+        }
+      }
+      nodes.length = 0;
+    };
+  }
+
+  _defer(fn, ms) {
+    const id = globalThis.setTimeout(() => {
+      this._cleanupTimers.delete(id);
+      fn();
+    }, ms);
+    this._cleanupTimers.add(id);
   }
 
   /**
@@ -325,6 +361,7 @@ export class AudioEngine {
     if (o.detune) osc.detune.value = o.detune;
     const g = ctx.createGain();
     this._env(g, t0, o.gain || 0.1, o.attack ?? 0.004, o.dur || 0.3);
+    const cleanup = [osc, g];
     let node = g;
     if (o.filter) {
       const f = ctx.createBiquadFilter();
@@ -334,11 +371,13 @@ export class AudioEngine {
       f.Q.value = o.q ?? 0.8;
       g.connect(f);
       node = f;
+      cleanup.push(f);
     }
     osc.connect(g);
-    node.connect(this._panner(o.pan, o.dest || this.sfxBus));
+    node.connect(this._panner(o.pan, o.dest || this.sfxBus, cleanup));
     osc.start(t0);
     osc.stop(t0 + (o.dur || 0.3) + (o.attack ?? 0.004) + 0.08);
+    this._releaseOnEnd(osc, cleanup);
     return { osc, g };
   }
 
@@ -357,9 +396,11 @@ export class AudioEngine {
     this._env(g, t0, o.gain || 0.1, o.attack ?? 0.005, o.dur || 0.2);
     src.connect(f);
     f.connect(g);
-    g.connect(this._panner(o.pan, o.dest || this.sfxBus));
+    const cleanup = [src, f, g];
+    g.connect(this._panner(o.pan, o.dest || this.sfxBus, cleanup));
     src.start(t0, Math.random() * 1.5);
     src.stop(t0 + (o.dur || 0.2) + (o.attack ?? 0.005) + 0.08);
+    this._releaseOnEnd(src, cleanup);
   }
 
   /* ------------------------------------------------------------------ */
@@ -549,6 +590,18 @@ export class AudioEngine {
       for (const [f, g] of [[73.42, 0.12], [110.0, 0.09], [146.83, 0.06]]) {
         this._partial({ type: 'triangle', freq: f, dur: 2.3, gain: g, attack: 0.15, t: t0 });
       }
+      // The echo feedback loop never ends on its own; tear the whole send graph
+      // down after the last note's tail so rematches don't stack delay networks.
+      const teardownMs = Math.max(1200, (t0 + 3.2 - ctx.currentTime) * 1000);
+      this._defer(() => {
+        for (const n of [echo, fb, wet]) {
+          try {
+            n.disconnect();
+          } catch {
+            /* already disconnected */
+          }
+        }
+      }, teardownMs);
     } catch {
       /* ignore */
     }

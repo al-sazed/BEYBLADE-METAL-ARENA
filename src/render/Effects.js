@@ -5,12 +5,17 @@
  * no per-frame allocation during battles.
  */
 import * as THREE from 'three';
-import { bowlHeight } from '../physics/stadiumShape.js';
+import { STADIUM, bowlHeight } from '../physics/stadiumShape.js';
 import { clamp01, mulberry32 } from '../core/utils.js';
 
 const MAX_SPARKS = 420;
 const MAX_DUST = 220;
 const MAX_RINGS = 6;
+const MAX_SCRATCHES = 48;
+const MAX_FIRE_SPARKS = 180;
+const FIRE_SPARK_COOLDOWN = 0.065;
+const FIRE_GRAVITY = -2.6;
+const FIRE_SPARK_MIN_IMPACT = 1.5;
 
 /* -------------------------------------------------------------------------- */
 /* Point particle system                                                      */
@@ -23,6 +28,7 @@ class PointPool {
     this.gravity = gravity;
     this.drag = drag;
     this.grow = grow;
+    this._hadParticles = false;
 
     this.particles = new Array(max);
     for (let i = 0; i < max; i++) {
@@ -151,6 +157,18 @@ class PointPool {
       alphas[n] = alpha;
       n++;
     }
+    if (n === 0) {
+      if (this._hadParticles) {
+        this._hadParticles = false;
+        this.geometry.setDrawRange(0, 0);
+        this.geometry.attributes.position.needsUpdate = true;
+        this.geometry.attributes.aColor.needsUpdate = true;
+        this.geometry.attributes.aSize.needsUpdate = true;
+        this.geometry.attributes.aAlpha.needsUpdate = true;
+      }
+      return;
+    }
+    this._hadParticles = true;
     this.geometry.setDrawRange(0, n);
     this.geometry.attributes.position.needsUpdate = true;
     this.geometry.attributes.aColor.needsUpdate = true;
@@ -161,6 +179,7 @@ class PointPool {
   clear() {
     for (const p of this.particles) p.alive = false;
     this.geometry.setDrawRange(0, 0);
+    this._hadParticles = false;
   }
 }
 
@@ -213,6 +232,52 @@ function makePillarTexture() {
   return t;
 }
 
+function makeScratchTexture() {
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d');
+  const rnd = mulberry32(0x5c4a);
+  ctx.clearRect(0, 0, S, S);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 8; i++) {
+    const y = S * (0.16 + rnd() * 0.68);
+    const x0 = S * (0.04 + rnd() * 0.25);
+    const x1 = S * (0.7 + rnd() * 0.26);
+    const c1 = y + (rnd() - 0.5) * 8;
+    const c2 = y + (rnd() - 0.5) * 8;
+    const y1 = y + (rnd() - 0.5) * 3;
+    // dark gouge edge first, then the bright silver-white core on top
+    ctx.strokeStyle = `rgba(22,17,12,${0.55 + rnd() * 0.3})`;
+    ctx.lineWidth = 3.4 + rnd() * 2.6;
+    ctx.beginPath();
+    ctx.moveTo(x0, y);
+    ctx.bezierCurveTo(S * 0.4, c1, S * 0.65, c2, x1, y1);
+    ctx.stroke();
+    const g = ctx.createLinearGradient(x0, 0, x1, 0);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.15, `rgba(255,255,255,${0.85 + rnd() * 0.15})`);
+    g.addColorStop(0.7, `rgba(245,247,255,${0.7 + rnd() * 0.3})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.strokeStyle = g;
+    ctx.lineWidth = 1.2 + rnd() * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x0, y);
+    ctx.bezierCurveTo(S * 0.4, c1, S * 0.65, c2, x1, y1);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 14; i++) {
+    ctx.fillStyle = `rgba(255,255,255,${0.6 + rnd() * 0.4})`;
+    ctx.beginPath();
+    ctx.arc(S * (0.1 + rnd() * 0.8), S * (0.15 + rnd() * 0.7), 0.6 + rnd() * 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 const _c = new THREE.Color();
 const _c2 = new THREE.Color();
 
@@ -242,6 +307,8 @@ export class Effects {
     });
 
     this._buildRings();
+    this._buildScratches();
+    this._buildFireSparks();
     this._buildFlashLights();
     this._buildPillar();
 
@@ -249,6 +316,115 @@ export class Effects {
     this.rushAccum = 0;
     this.rng = mulberry32(0x5eed);
     this.uScale = 450;
+    this.fireCooldown = 0;
+  }
+
+  _buildScratches() {
+    this.scratchGeo = new THREE.PlaneGeometry(1, 1);
+    this.scratchGeo.rotateX(-Math.PI / 2);
+    this._scratchNormal = new THREE.Vector3();
+    this._scratchX = new THREE.Vector3();
+    this._scratchZ = new THREE.Vector3();
+    this._scratchMat = new THREE.Matrix4();
+    const tex = makeScratchTexture();
+    this.scratches = [];
+    for (let i = 0; i < MAX_SCRATCHES; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const mesh = new THREE.Mesh(this.scratchGeo, mat);
+      mesh.visible = false;
+      mesh.renderOrder = 1;
+      this.group.add(mesh);
+      this.scratches.push({ mesh, mat, life: 0, maxLife: 1, baseOpacity: 0, active: false });
+    }
+    this.scratchCursor = 0;
+    this.scratchAccum = [0, 0];
+  }
+
+  _buildFireSparks() {
+    this.fireParticles = new Array(MAX_FIRE_SPARKS);
+    for (let i = 0; i < MAX_FIRE_SPARKS; i++) {
+      this.fireParticles[i] = {
+        active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+        life: 0, maxLife: 1, len: 0.04, width: 0.004,
+      };
+    }
+    this.fireCursor = 0;
+    this.firePos = new Float32Array(MAX_FIRE_SPARKS * 3);
+    this.fireVel = new Float32Array(MAX_FIRE_SPARKS * 3);
+    this.fireShape = new Float32Array(MAX_FIRE_SPARKS * 3);
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+      -0.5, -0.5, 0, 0.5, -0.5, 0, -0.5, 0.5, 0, 0.5, 0.5, 0,
+    ]), 3));
+    geo.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 2, 1, 2, 3, 1]), 1));
+    geo.setAttribute('iPos', new THREE.InstancedBufferAttribute(this.firePos, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('iVel', new THREE.InstancedBufferAttribute(this.fireVel, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('iShape', new THREE.InstancedBufferAttribute(this.fireShape, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.instanceCount = 0;
+    this.fireGeo = geo;
+    this.fireMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        attribute vec3 iPos;
+        attribute vec3 iVel;
+        attribute vec3 iShape;
+        varying float vAlong;
+        varying float vAcross;
+        varying float vFade;
+        void main() {
+          float sp = length(iVel);
+          vec3 dir = sp > 1e-4 ? iVel / sp : vec3(0.0, 1.0, 0.0);
+          vec3 toCam = normalize(cameraPosition - iPos);
+          vec3 side = cross(dir, toCam);
+          float sl = length(side);
+          side = sl > 1e-4 ? side / sl : vec3(1.0, 0.0, 0.0);
+          float along = position.y + 0.5;
+          vec3 world = iPos + dir * ((along - 1.0) * iShape.x) + side * (position.x * iShape.y);
+          vAlong = along;
+          vAcross = position.x * 2.0;
+          vFade = iShape.z;
+          gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        varying float vAlong;
+        varying float vAcross;
+        varying float vFade;
+        void main() {
+          float across = 1.0 - abs(vAcross);
+          across = smoothstep(0.0, 0.55, across);
+          float fade = smoothstep(0.0, 0.22, vAlong);
+          vec3 tail = vec3(1.0, 0.05, 0.005);
+          vec3 mid = vec3(1.0, 0.28, 0.015);
+          vec3 core = vec3(1.0, 0.92, 0.5);
+          vec3 col = mix(tail, mid, smoothstep(0.08, 0.62, vAlong));
+          col = mix(col, core, smoothstep(0.78, 0.99, vAlong));
+          float alpha = across * fade * vFade;
+          if (alpha < 0.01) discard;
+          gl_FragColor = vec4(col * 1.2, alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    this.fireMesh = new THREE.Mesh(geo, this.fireMat);
+    this.fireMesh.frustumCulled = false;
+    this.fireMesh.renderOrder = 9;
+    this.group.add(this.fireMesh);
   }
 
   _buildRings() {
@@ -380,6 +556,105 @@ export class Effects {
     f.dur = 0.22;
   }
 
+  /** Replace the oldest scratch decal in the fixed ring buffer. */
+  _scratch(x, z, angle, length, width, opacity, life) {
+    const s = this.scratches[this.scratchCursor];
+    this.scratchCursor = (this.scratchCursor + 1) % this.scratches.length;
+    const r = Math.hypot(x, z);
+    const t = Math.min(1, r / STADIUM.bowlRadius);
+    const dhdr = t > 0 ? (STADIUM.bowlDepth * STADIUM.bowlPower * Math.pow(t, STADIUM.bowlPower - 1)) / STADIUM.bowlRadius : 0;
+    const invR = r > 1e-5 ? 1 / r : 0;
+    this._scratchNormal.set(-dhdr * x * invR, 1, -dhdr * z * invR).normalize();
+    this._scratchX.set(Math.cos(angle), 0, -Math.sin(angle));
+    this._scratchX.addScaledVector(this._scratchNormal, -this._scratchX.dot(this._scratchNormal)).normalize();
+    this._scratchZ.crossVectors(this._scratchX, this._scratchNormal).normalize();
+    this._scratchMat.makeBasis(this._scratchX, this._scratchNormal, this._scratchZ);
+    s.mesh.position.set(x, bowlHeight(r) + 0.0018, z);
+    s.mesh.quaternion.setFromRotationMatrix(this._scratchMat);
+    s.mesh.scale.set(length, 1, width);
+    s.baseOpacity = Math.min(1, opacity);
+    s.maxLife = s.life = life;
+    s.active = true;
+    s.mat.opacity = s.baseOpacity;
+    s.mesh.visible = true;
+  }
+
+  /** One burst of velocity-aligned fire streaks, capped by the shared cooldown. */
+  _fireSparks(position, nx, nz, strength) {
+    if (this.fireCooldown > 0) return;
+    this.fireCooldown = FIRE_SPARK_COOLDOWN;
+    const s = clamp01((strength - FIRE_SPARK_MIN_IMPACT) / (9.5 - FIRE_SPARK_MIN_IMPACT));
+    const count = Math.round(8 + s * 24);
+    const tx = -nz;
+    const tz = nx;
+    for (let i = 0; i < count; i++) {
+      const p = this.fireParticles[this.fireCursor];
+      this.fireCursor = (this.fireCursor + 1) % this.fireParticles.length;
+      const side = this.rng() < 0.5 ? -1 : 1;
+      const spread = (this.rng() - 0.5) * (2.4 + s * 3.6);
+      const out = (0.4 + this.rng() * (1.3 + s * 2.2)) * side;
+      const up = 0.7 + this.rng() * (1.5 + s * 2.2);
+      const sp = (0.75 + this.rng() * 0.8) * (0.65 + s * 0.9);
+      p.active = true;
+      p.x = position.x + (this.rng() - 0.5) * 0.012;
+      p.y = Math.max(0.02, position.y - 0.004) + (this.rng() - 0.5) * 0.012;
+      p.z = position.z + (this.rng() - 0.5) * 0.012;
+      p.vx = (tx * spread + nx * out * 0.8) * sp;
+      p.vy = up * sp;
+      p.vz = (tz * spread + nz * out * 0.8) * sp;
+      p.maxLife = p.life = 0.22 + this.rng() * 0.3 + s * 0.2;
+      p.width = 0.004 + this.rng() * 0.003 + s * 0.003;
+      p.len = 0.03 + Math.min(0.11, sp * 0.04);
+    }
+  }
+
+  _updateFireSparks(dt) {
+    this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    const pos = this.firePos;
+    const vel = this.fireVel;
+    const shape = this.fireShape;
+    let n = 0;
+    for (let i = 0; i < this.fireParticles.length; i++) {
+      const p = this.fireParticles[i];
+      if (!p.active) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        continue;
+      }
+      p.vy += FIRE_GRAVITY * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      const floor = bowlHeight(Math.hypot(p.x, p.z)) + 0.002;
+      if (p.y < floor) {
+        p.y = floor;
+        if (p.vy < 0) p.vy = -p.vy * 0.34;
+        p.vx *= 0.58;
+        p.vz *= 0.58;
+      }
+      const u = p.life / p.maxLife;
+      const speed = Math.hypot(p.vx, p.vy, p.vz);
+      const k = n * 3;
+      pos[k] = p.x;
+      pos[k + 1] = p.y;
+      pos[k + 2] = p.z;
+      vel[k] = p.vx;
+      vel[k + 1] = p.vy;
+      vel[k + 2] = p.vz;
+      shape[k] = Math.min(0.14, p.len * (0.4 + 0.6 * u) * (0.55 + Math.min(1.5, speed * 0.45)));
+      shape[k + 1] = p.width;
+      shape[k + 2] = Math.sqrt(u);
+      n++;
+    }
+    this.fireGeo.instanceCount = n;
+    if (n > 0) {
+      this.fireGeo.attributes.iPos.needsUpdate = true;
+      this.fireGeo.attributes.iVel.needsUpdate = true;
+      this.fireGeo.attributes.iShape.needsUpdate = true;
+    }
+  }
+
   /* ------------------------------------------------------------------ */
   /* Game events                                                         */
   /* ------------------------------------------------------------------ */
@@ -391,12 +666,15 @@ export class Effects {
    */
   impact(position, normal, strength, major, accentA, accentB, aPos, bPos) {
     const s = clamp01((strength - 0.8) / 6.5);
-    const count = Math.round(7 + s * 22 + (major ? 8 : 0));
+    const useFire = strength >= FIRE_SPARK_MIN_IMPACT;
+    const count = useFire ? 0 : Math.round(7 + s * 22);
     let nx = normal?.x || 0;
     let nz = normal?.z || 0;
     const nl = Math.hypot(nx, nz) || 1;
     nx /= nl; nz /= nl;
     const tx = -nz, tz = nx;
+
+    if (useFire) this._fireSparks(position, nx, nz, strength);
 
     // bright collision sparks fountaining sideways/up from the contact
     for (let i = 0; i < count; i++) {
@@ -423,7 +701,7 @@ export class Effects {
       );
     }
     // a few slower embers
-    for (let i = 0; i < 3 + Math.round(s * 4); i++) {
+    for (let i = 0; i < (useFire ? 0 : 3 + Math.round(s * 4)); i++) {
       const a = this.rng() * Math.PI * 2;
       this._spark(position.x, position.y, position.z, Math.cos(a) * 0.55, 0.45 + this.rng() * 0.5, Math.sin(a) * 0.55, {
         life: 0.6 + this.rng() * 0.4,
@@ -469,6 +747,19 @@ export class Effects {
     const nx = position.x / r;
     const nz = position.z / r;
     const tx = -nz, tz = nx;
+    if (strength >= 0.65) this._fireSparks(position, -nx, -nz, 2.2 + strength * 3);
+    if (strength >= 0.55) {
+      const rr = STADIUM.bowlRadius * 0.95;
+      this._scratch(
+        nx * rr,
+        nz * rr,
+        Math.atan2(-tz, tx) + (this.rng() - 0.5) * 0.4,
+        0.08 + s * 0.1,
+        0.03,
+        0.85 + s * 0.15,
+        8 + this.rng() * 3,
+      );
+    }
     for (let i = 0; i < n; i++) {
       const tang = (this.rng() - 0.5) * 2.4;
       const inward = -(0.3 + this.rng() * 1.0);
@@ -638,6 +929,19 @@ export class Effects {
   clear() {
     this.sparks.clear();
     this.soft.clear();
+    for (const s of this.scratches) {
+      s.active = false;
+      s.life = 0;
+      s.mat.opacity = 0;
+      s.mesh.visible = false;
+    }
+    this.scratchCursor = 0;
+    this.scratchAccum[0] = 0;
+    this.scratchAccum[1] = 0;
+    for (const p of this.fireParticles) p.active = false;
+    this.fireCursor = 0;
+    this.fireGeo.instanceCount = 0;
+    this.fireCooldown = 0;
     for (const r of this.rings) {
       r.active = false;
       r.mesh.visible = false;
@@ -666,6 +970,46 @@ export class Effects {
       }
     }
 
+    // metal scratches: fast tops sliding on the dish leave fading marks
+    for (let i = 0; i < beys.length && i < 2; i++) {
+      const bey = beys[i];
+      if (!bey || !bey.alive || !bey.launched) {
+        this.scratchAccum[i] = 0;
+        continue;
+      }
+      const r = Math.hypot(bey.pos.x, bey.pos.z);
+      const onDish = r < STADIUM.bowlRadius * 0.97 && bey.pos.y <= bowlHeight(r) + 0.028;
+      const sp = Math.hypot(bey.vel.x, bey.vel.z);
+      if (!onDish || sp < 0.55) {
+        this.scratchAccum[i] = 0;
+        continue;
+      }
+      this.scratchAccum[i] += sp * dt;
+      if (this.scratchAccum[i] < 0.4) continue;
+      this.scratchAccum[i] -= 0.4;
+      this._scratch(
+        bey.pos.x - bey.vel.x * 0.012,
+        bey.pos.z - bey.vel.z * 0.012,
+        Math.atan2(-bey.vel.z, bey.vel.x) + (this.rng() - 0.5) * 0.18,
+        0.07 + Math.min(0.13, sp * 0.055),
+        0.018 + Math.min(0.022, sp * 0.008),
+        0.85 + Math.min(0.1, sp * 0.05),
+        8 + this.rng() * 3,
+      );
+    }
+    for (const s of this.scratches) {
+      if (!s.active) continue;
+      s.life -= dt;
+      if (s.life <= 0) {
+        s.active = false;
+        s.mesh.visible = false;
+        continue;
+      }
+      const u = s.life / s.maxLife;
+      s.mat.opacity = s.baseOpacity * u;
+    }
+
+    this._updateFireSparks(dt);
     this.sparks.update(dt);
     this.soft.update(dt);
 

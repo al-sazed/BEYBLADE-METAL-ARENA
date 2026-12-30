@@ -61,8 +61,10 @@ const SKY_FRAG = /* glsl */ `
       float n = fbm(cuv + fbm(cuv * 0.5) * 0.8);
       float band = smoothstep(0.015, 0.09, h) * (1.0 - smoothstep(0.15, 0.42, h));
       float c = smoothstep(0.5, 0.74, n) * band;
+      float core = smoothstep(0.64, 0.82, n) * band;
       vec3 cc = mix(uCloud, uSunColor * 1.15, pow(sd, 2.2) * 0.8);
-      col = mix(col, cc, c * 0.6);
+      col = mix(col, uCloud * 0.86, c * 0.58);
+      col = mix(col, cc, core * 0.34);
     }
     col = mix(col, uHorizon * 1.08, (1.0 - smoothstep(0.0, 0.09, abs(h))) * 0.22);
 
@@ -104,8 +106,11 @@ export class Environment {
     this.time = 0;
     this.banners = [];
     this.sprites = [];
+    this.haze = [];
 
-    scene.fog = new THREE.FogExp2(0xe79a70, 0.026);
+    // Warm exponential haze: barely touches the 0.4–1.5 m stadium, but pushes
+    // the torii (≈6 m), pagoda (≈17 m) and hills (≈40 m) behind it into layers.
+    scene.fog = new THREE.FogExp2(0xe09369, 0.046);
     this._buildEnvironmentMap();
     this._buildSky();
     this._buildLights();
@@ -177,6 +182,7 @@ export class Environment {
     sky.frustumCulled = false;
     sky.name = 'Sky';
     this.scene.add(sky);
+    this.sky = sky;
   }
 
   _buildLights() {
@@ -210,6 +216,20 @@ export class Environment {
     const fill = new THREE.DirectionalLight(0x9dbeff, 0.38);
     fill.position.set(1.5, 0.8, 1.6);
     this.group.add(fill);
+    this.lightObjects = [hemi, key, key.target, rim, rim.target, fill];
+  }
+
+  /** Title screen: hide the outer scenery so only the bowl and demo battle read. */
+  setTitleMode(active) {
+    const keep = this.lightObjects || [];
+    for (const child of this.group.children) {
+      if (child === this.dust || keep.includes(child)) continue;
+      child.visible = !active;
+    }
+    if (this.sky) this.sky.visible = !active;
+    this.scene.fog.density = active ? 0.3 : 0.046;
+    this.scene.fog.color.set(active ? '#04070d' : '#e09369');
+    this.scene.background.set(active ? '#04070d' : '#1b2440');
   }
 
   /* ------------------------------------------------------------------ */
@@ -279,6 +299,10 @@ export class Environment {
       [-10, -4.2, -40, 22, 7.5, 12, 3],
       [20, -4.0, -36, 18, 8.5, 10, 4],
       [-42, -5, -38, 24, 10, 14, 1],
+      // far pale ridge completes the skyline and gives the haze depth to eat
+      [-18, -4.5, -78, 46, 15, 24, 2],
+      [26, -4, -82, 42, 14, 24, 0],
+      [-52, -3.5, -68, 32, 16, 22, 3],
     ];
     for (const [x, y, z, sx, sy, sz, ci] of hills) {
       const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(hillCols[ci % hillCols.length]), fog: true });
@@ -288,13 +312,56 @@ export class Environment {
       this.group.add(hill);
     }
 
-    // mist band just above the horizon at the far ridge
-    const mist = new THREE.Mesh(
-      new THREE.PlaneGeometry(160, 9),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffbf8c'), transparent: true, opacity: 0.18, depthWrite: false, fog: false }),
-    );
-    mist.position.set(0, 1.5, -47);
-    this.group.add(mist);
+    // Layered haze bands: near the treeline, in front of the pagoda, and at the
+    // far ridge. Each slowly breathes so the backdrop never reads as a backdrop.
+    const hazeSpecs = [
+      [-47, 1.5, 160, 9, '#ffbf8c', 0.2],
+      [-22, 0.95, 110, 5.4, '#f3a778', 0.135],
+      [-12, 0.7, 86, 3.6, '#eaa172', 0.09],
+    ];
+    for (const [z, y, w, h, color, opacity] of hazeSpecs) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(color),
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        fog: false,
+      });
+      const mist = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      mist.position.set(0, y, z);
+      mist.renderOrder = 1;
+      this.group.add(mist);
+      this.haze.push({ mat, base: opacity, phase: this.haze.length * 1.9 });
+    }
+
+    // Cedar silhouettes below the rooftop deck: cheap instanced cones add scale
+    // between the deck and the hazy hills without adding draw calls.
+    const treeGeo = new THREE.ConeGeometry(0.5, 1, 6);
+    treeGeo.translate(0, 0.5, 0);
+    const treeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: true });
+    const treeCount = 46;
+    const trees = new THREE.InstancedMesh(treeGeo, treeMat, treeCount);
+    const rnd = mulberry32(0x7ee5);
+    const dummy = new THREE.Object3D();
+    const c1 = new THREE.Color('#1f3540');
+    const c2 = new THREE.Color('#2b4550');
+    for (let i = 0; i < treeCount; i++) {
+      const ang = (0.08 + rnd() * 0.84) * Math.PI;
+      const dist = 12 + rnd() * 17;
+      const x = Math.cos(ang) * dist;
+      const z = -Math.abs(Math.sin(ang) * dist) - 2;
+      const hgt = 1.3 + rnd() * 2.1;
+      dummy.position.set(x, -1.5 - rnd() * 0.5, z);
+      dummy.scale.set(0.55 + rnd() * 0.5, hgt, 0.55 + rnd() * 0.5);
+      dummy.rotation.y = rnd() * Math.PI;
+      dummy.updateMatrix();
+      trees.setMatrixAt(i, dummy.matrix);
+      trees.setColorAt(i, rnd() < 0.5 ? c1 : c2);
+    }
+    trees.instanceMatrix.needsUpdate = true;
+    if (trees.instanceColor) trees.instanceColor.needsUpdate = true;
+    trees.frustumCulled = false;
+    this.group.add(trees);
   }
 
   _buildTorii() {
@@ -340,6 +407,32 @@ export class Environment {
     torii.position.set(0, 0, -5.4);
     torii.scale.setScalar(1.12);
     this.group.add(torii);
+
+    // shimenawa rope with paper streamers across the main gate
+    const ropeMat = new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.85 });
+    const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, span * 2 + 0.34, 8), ropeMat);
+    rope.rotation.z = Math.PI / 2;
+    rope.position.y = H - 0.78;
+    torii.add(rope);
+    const paperMat = new THREE.MeshBasicMaterial({ color: 0xf4ecd8, side: THREE.DoubleSide });
+    for (let i = -2; i <= 2; i++) {
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.17), paperMat);
+      strip.position.set(i * 0.42, H - 0.9, 0.015);
+      strip.rotation.z = i * 0.04;
+      torii.add(strip);
+    }
+
+    // Receding row of smaller gates gives the approach a sense of depth.
+    const gateB = torii.clone();
+    gateB.position.set(-1.3, 0, -7.9);
+    gateB.scale.setScalar(0.94);
+    gateB.rotation.y = 0.06;
+    this.group.add(gateB);
+    const gateC = torii.clone();
+    gateC.position.set(1.0, 0, -10.6);
+    gateC.scale.setScalar(0.8);
+    gateC.rotation.y = -0.08;
+    this.group.add(gateC);
   }
 
   _buildPagoda() {
@@ -347,6 +440,15 @@ export class Environment {
     const bodyMat = new THREE.MeshStandardMaterial({ color: 0x8a3428, roughness: 0.65, metalness: 0.02, envMapIntensity: 0.4 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x261c28, roughness: 0.55, metalness: 0.1, envMapIntensity: 0.4 });
     const windowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffca7a') });
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.26, 2.35), roofMat);
+    base.position.y = -0.13;
+    pagoda.add(base);
+    // Eaves, upturned corner caps and warm corner lanterns are batched into
+    // three instanced meshes so the extra detail costs 3 draw calls, not 45.
+    const dummy = new THREE.Object3D();
+    const eaveMatrices = [];
+    const tipMatrices = [];
+    const lampMatrices = [];
     let y = 0;
     for (let i = 0; i < 5; i++) {
       const w = 1.55 - i * 0.2;
@@ -364,11 +466,44 @@ export class Environment {
       const roof2 = new THREE.Mesh(new THREE.BoxGeometry(w + 0.44, 0.1, w + 0.44), roofMat);
       roof2.position.y = y + h + 0.125;
       pagoda.add(roof2);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(w + 1.02, 0.055, w + 1.02);
+      dummy.position.set(0, y + h + 0.005, 0);
+      dummy.updateMatrix();
+      eaveMatrices.push(dummy.matrix.clone());
+      dummy.scale.set(1, 1, 1);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          dummy.position.set(sx * (w / 2 + 0.5), y + h + 0.06, sz * (w / 2 + 0.5));
+          dummy.rotation.set(-sz * 0.18, 0, sx * 0.18);
+          dummy.updateMatrix();
+          tipMatrices.push(dummy.matrix.clone());
+        }
+        dummy.rotation.set(0, 0, 0);
+        dummy.position.set(sx * (w / 2 + 0.42), y + h + 0.075, w / 2 + 0.42);
+        dummy.updateMatrix();
+        lampMatrices.push(dummy.matrix.clone());
+      }
       y += h + 0.16;
     }
+    const addInstances = (geo, mat, matrices) => {
+      const mesh = new THREE.InstancedMesh(geo, mat, matrices.length);
+      for (let i = 0; i < matrices.length; i++) mesh.setMatrixAt(i, matrices[i]);
+      mesh.instanceMatrix.needsUpdate = true;
+      pagoda.add(mesh);
+    };
+    addInstances(new THREE.BoxGeometry(1, 1, 1), roofMat, eaveMatrices);
+    addInstances(new THREE.BoxGeometry(0.18, 0.05, 0.18), roofMat, tipMatrices);
+    addInstances(new THREE.SphereGeometry(0.034, 8, 6), windowMat, lampMatrices);
     const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.07, 1.0, 8), roofMat);
     spire.position.y = y + 0.5;
     pagoda.add(spire);
+    for (const [ry, rr] of [[0.25, 0.11], [0.45, 0.075]]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.014, 6, 16), new THREE.MeshStandardMaterial({ color: 0xd9a441, metalness: 0.9, roughness: 0.34 }));
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = y + ry;
+      pagoda.add(ring);
+    }
     pagoda.position.set(-8.6, -0.9, -16.5);
     pagoda.scale.setScalar(1.25);
     this.group.add(pagoda);
@@ -660,6 +795,11 @@ export class Environment {
       const f = 0.86 + 0.14 * Math.sin(time * 5.2 + s.phase * 1.3) * Math.sin(time * 2.3 + s.phase);
       s.glow.intensity = s.baseIntensity * f;
       s.mat.emissiveIntensity = 1.35 + 0.25 * f;
+    }
+
+    // slow haze drift
+    for (const h of this.haze) {
+      h.mat.opacity = h.base * (0.88 + 0.12 * Math.sin(time * 0.14 + h.phase));
     }
   }
 }

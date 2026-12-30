@@ -40,6 +40,7 @@ export class UIController {
     this._lastAim = null;
     this._lastPower = null;
     this._hudCache = {};
+    this._lastHudTime = -1;
     this._cards = {};
 
     this._cache();
@@ -293,49 +294,52 @@ export class UIController {
   }
 
   updateBattle(player, rival, time, clashes) {
+    if (time >= this._lastHudTime && time - this._lastHudTime < 0.05) return;
+    this._lastHudTime = time;
     this._initHudCache();
     const c = this._hudCache;
-    const setSide = (side, bey) => {
-      const p = bey.def.physics;
-      const launched = !!bey.launched;
-      // a top still sitting in the launcher shows full gauges, not zero
-      const spinFrac = launched ? clamp01(Math.abs(bey.spin) / bey.maxSpin) : 1;
-      const stamFrac = clamp01(bey.stamina / 100);
-      const spinPct = bey.alive ? Math.round(spinFrac * 100) : 0;
-      if (c[`spin_${side}`]) c[`spin_${side}`].style.width = `${spinPct}%`;
-      if (c[`stam_${side}`]) c[`stam_${side}`].style.width = `${(stamFrac * 100).toFixed(1)}%`;
-      if (c[`pct_${side}`]) c[`pct_${side}`].textContent = `${spinPct}%`;
-      c[`spinGauge_${side}`]?.classList.toggle('low', spinFrac < 0.25);
-      c[`stamGauge_${side}`]?.classList.toggle('low', stamFrac < 0.2);
-
-      const rushEl = c[`rush_${side}`];
-      if (rushEl) {
-        const rushing = launched && bey.rushTimer > 0;
-        const canRush = launched && bey.rushCooldown <= 0 && bey.stamina >= p.rushCost && bey.alive;
-        rushEl.classList.toggle('active', rushing);
-        rushEl.classList.toggle('ready', canRush && !rushing);
-        rushEl.classList.toggle('cooling', launched && !rushing && bey.rushCooldown > 0);
-        rushEl.textContent = rushing
-          ? 'Rushing'
-          : canRush
-            ? 'Rush ready'
-            : launched && bey.rushCooldown > 0
-              ? `Rush ${bey.rushCooldown.toFixed(1)}s`
-              : 'Rush';
-      }
-      const guardEl = c[`guard_${side}`];
-      if (guardEl) {
-        const guarding = launched && bey.guarding && bey.alive;
-        const canGuard = launched && bey.stamina > 4 && bey.alive;
-        guardEl.classList.toggle('active', guarding);
-        guardEl.classList.toggle('ready', canGuard && !guarding);
-        guardEl.textContent = guarding ? 'Guarding' : 'Guard';
-      }
-    };
-    setSide('p', player);
-    setSide('r', rival);
+    this._updateSide(c, 'p', player);
+    this._updateSide(c, 'r', rival);
     if (c.timer) c.timer.textContent = formatTime(time);
     if (c.clash) c.clash.textContent = `Clash ${clashes}`;
+  }
+
+  _updateSide(c, side, bey) {
+    const p = bey.def.physics;
+    const launched = !!bey.launched;
+    // a top still sitting in the launcher shows full gauges, not zero
+    const spinFrac = launched ? clamp01(Math.abs(bey.spin) / bey.maxSpin) : 1;
+    const stamFrac = clamp01(bey.stamina / 100);
+    const spinPct = bey.alive ? Math.round(spinFrac * 100) : 0;
+    if (c[`spin_${side}`]) c[`spin_${side}`].style.width = `${spinPct}%`;
+    if (c[`stam_${side}`]) c[`stam_${side}`].style.width = `${(stamFrac * 100).toFixed(1)}%`;
+    if (c[`pct_${side}`]) c[`pct_${side}`].textContent = `${spinPct}%`;
+    c[`spinGauge_${side}`]?.classList.toggle('low', spinFrac < 0.25);
+    c[`stamGauge_${side}`]?.classList.toggle('low', stamFrac < 0.2);
+
+    const rushEl = c[`rush_${side}`];
+    if (rushEl) {
+      const rushing = launched && bey.rushTimer > 0;
+      const canRush = launched && bey.rushCooldown <= 0 && bey.stamina >= p.rushCost && bey.alive;
+      rushEl.classList.toggle('active', rushing);
+      rushEl.classList.toggle('ready', canRush && !rushing);
+      rushEl.classList.toggle('cooling', launched && !rushing && bey.rushCooldown > 0);
+      rushEl.textContent = rushing
+        ? 'Rushing'
+        : canRush
+          ? 'Rush ready'
+          : launched && bey.rushCooldown > 0
+            ? `Rush ${bey.rushCooldown.toFixed(1)}s`
+            : 'Rush';
+    }
+    const guardEl = c[`guard_${side}`];
+    if (guardEl) {
+      const guarding = launched && bey.guarding && bey.alive;
+      const canGuard = launched && bey.stamina > 4 && bey.alive;
+      guardEl.classList.toggle('active', guarding);
+      guardEl.classList.toggle('ready', canGuard && !guarding);
+      guardEl.textContent = guarding ? 'Guarding' : 'Guard';
+    }
   }
 
   flashPlate(side) {

@@ -14,6 +14,25 @@ const PREVENT_DEFAULT = new Set([
   'Tab',
 ]);
 
+// Keypad arrows and legacy key names behave like the real arrow keys.
+const KEY_ALIAS = {
+  Numpad8: 'ArrowUp',
+  Numpad2: 'ArrowDown',
+  Numpad4: 'ArrowLeft',
+  Numpad6: 'ArrowRight',
+  Up: 'ArrowUp',
+  Down: 'ArrowDown',
+  Left: 'ArrowLeft',
+  Right: 'ArrowRight',
+};
+
+const normalizeCode = (e) => {
+  const code = e.code || '';
+  if (KEY_ALIAS[code]) return KEY_ALIAS[code];
+  if (code) return code;
+  return KEY_ALIAS[e.key] || e.key || '';
+};
+
 export class Input {
   constructor(canvas) {
     this.canvas = canvas;
@@ -23,6 +42,7 @@ export class Input {
     this.onGesture = null;
 
     this.pointer = { down: false, released: false, pressTime: 0 };
+    this._move = { x: 0, z: 0 };
     this.touch = {
       x: 0,
       z: 0,
@@ -44,17 +64,20 @@ export class Input {
 
   _bindKeyboard() {
     window.addEventListener('keydown', (e) => {
-      if (PREVENT_DEFAULT.has(e.code)) e.preventDefault();
+      const code = normalizeCode(e);
+      if (PREVENT_DEFAULT.has(code)) e.preventDefault();
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!code) return;
       this._gesture();
       if (!e.repeat) {
-        this.pressed.add(e.code);
-        this.keys.add(e.code);
+        this.pressed.add(code);
+        this.keys.add(code);
       }
     });
     window.addEventListener('keyup', (e) => {
-      if (this.keys.has(e.code)) this.released.add(e.code);
-      this.keys.delete(e.code);
+      const code = normalizeCode(e);
+      if (this.keys.has(code)) this.released.add(code);
+      this.keys.delete(code);
     });
     window.addEventListener('blur', () => this.clearHeld());
     document.addEventListener('visibilitychange', () => {
@@ -196,13 +219,19 @@ export class Input {
     this.touch.rush = false;
   }
 
-  isDown(...codes) {
-    for (const c of codes) if (this.keys.has(c)) return true;
+  isDown(a, b, c, d) {
+    if (this.keys.has(a)) return true;
+    if (b !== undefined && this.keys.has(b)) return true;
+    if (c !== undefined && this.keys.has(c)) return true;
+    if (d !== undefined && this.keys.has(d)) return true;
     return false;
   }
 
-  wasPressed(...codes) {
-    for (const c of codes) if (this.pressed.has(c)) return true;
+  wasPressed(a, b, c, d) {
+    if (this.pressed.has(a)) return true;
+    if (b !== undefined && this.pressed.has(b)) return true;
+    if (c !== undefined && this.pressed.has(c)) return true;
+    if (d !== undefined && this.pressed.has(d)) return true;
     return false;
   }
 
@@ -221,6 +250,7 @@ export class Input {
 
   /** Movement axis: WASD / arrows + virtual stick. Returns un-normalised vector. */
   moveVector() {
+    const out = this._move;
     let x = 0;
     let z = 0;
     if (this.isDown('KeyA', 'ArrowLeft')) x -= 1;
@@ -229,7 +259,9 @@ export class Input {
     if (this.isDown('KeyS', 'ArrowDown')) z += 1;
     x += this.touch.x;
     z += this.touch.z;
-    return { x, z };
+    out.x = x;
+    out.z = z;
+    return out;
   }
 
   guardHeld() {

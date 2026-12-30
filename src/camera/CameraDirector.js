@@ -15,6 +15,19 @@ const _right = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _fwd = new THREE.Vector3();
 const _dir = new THREE.Vector3();
+// Per-frame scratch vectors. `_computeTargets` runs every frame, so allocating
+// fresh Vector3s here was the single largest source of GC churn in the loop.
+const _p = new THREE.Vector3();
+const _r = new THREE.Vector3();
+const _ovPos = new THREE.Vector3();
+const _ovLook = new THREE.Vector3();
+const _trPos = new THREE.Vector3();
+const _trLook = new THREE.Vector3();
+const _tmpVec = new THREE.Vector3();
+const _focus = new THREE.Vector3();
+const _win = new THREE.Vector3();
+const _impactLook = new THREE.Vector3();
+const _toward = new THREE.Vector3();
 
 export class CameraDirector {
   constructor(camera) {
@@ -111,8 +124,8 @@ export class CameraDirector {
     const motion = this.reducedMotion ? 0.35 : 1;
     const player = ctx?.player;
     const rival = ctx?.rival;
-    const P = V(0, 0, 0);
-    const R = V(0, 0, 0);
+    const P = _p;
+    const R = _r;
     this._beyVec(player, P);
     this._beyVec(rival, R);
 
@@ -125,12 +138,17 @@ export class CameraDirector {
       }
 
       case 'menu': {
-        const swayX = Math.sin(t * 0.22) * 0.12 * motion;
-        const swayY = Math.sin(t * 0.31 + 0.8) * 0.028 * motion;
-        this.targetPos.set(0.31 + swayX, 0.275 + swayY, 1.42 + Math.sin(t * 0.17) * 0.035 * motion);
-        this.targetLook.set(-0.02 + swayX * 0.12, 0.265, -1.08);
-        this.targetFov = 37;
-        return 1.7;
+        // Tight angled orbit on the bowl; the title backdrop is suppressed so
+        // the demo battle is the only thing that reads.
+        const ang = 0.55 + Math.sin(t * 0.11) * 0.5;
+        const radius = 0.72 + Math.sin(t * 0.21 + 0.9) * 0.04 * motion;
+        const height = 0.37 + Math.sin(t * 0.33) * 0.018 * motion;
+        const cx = Math.sin(ang);
+        const cz = Math.cos(ang);
+        this.targetPos.set(cx * radius, height, cz * radius);
+        this.targetLook.set(0, 0.045, -0.01);
+        this.targetFov = 42;
+        return 1.9;
       }
 
       case 'select': {
@@ -163,24 +181,24 @@ export class CameraDirector {
         // --- overview framing: whole dish, readable HUD margins ---
         const ox = clamp(mx * 0.7, -0.18, 0.18);
         const oz = clamp(mz * 0.6, -0.16, 0.16);
-        const ovPos = V(ox * 0.9, 0.56 + clamp(d, 0, 0.35) * 0.1, 0.68 + oz * 0.38);
-        const ovLook = V(clamp(mx * 0.55, -0.2, 0.2), 0.012, clamp(mz * 0.55, -0.2, 0.2));
+        _ovPos.set(ox * 0.9, 0.56 + clamp(d, 0, 0.35) * 0.1, 0.68 + oz * 0.38);
+        _ovLook.set(clamp(mx * 0.55, -0.2, 0.2), 0.012, clamp(mz * 0.55, -0.2, 0.2));
         const ovFov = 43;
 
         // --- tracking framing: push in when the tops are close ---
         const closeness = 1 - smoothstep(0.09, 0.33, d);
         const tx = clamp(mx * 0.86, -0.2, 0.2);
         const tz = clamp(mz * 0.78, -0.18, 0.18);
-        const trPos = V(tx, 0.355 + d * 0.42, 0.43 + tz + d * 0.24 + 0.02);
-        const trLook = V(clamp(mx * 0.93, -0.22, 0.22), 0.024, clamp(mz * 0.93, -0.22, 0.22));
+        _trPos.set(tx, 0.355 + d * 0.42, 0.43 + tz + d * 0.24 + 0.02);
+        _trLook.set(clamp(mx * 0.93, -0.22, 0.22), 0.024, clamp(mz * 0.93, -0.22, 0.22));
         const trFov = 37;
 
         let w = closeness * 0.82;
         // slight breathing so the shot never feels frozen
         const breathe = Math.sin(t * 0.8) * 0.0035 * motion;
-        let pos = ovPos.lerp(trPos, w);
+        const pos = _ovPos.lerp(_trPos, w);
         pos.y += breathe;
-        let look = ovLook.lerp(trLook, w);
+        const look = _ovLook.lerp(_trLook, w);
         let fov = lerp(ovFov, trFov, w);
 
         // --- impact framing: short, eased punch-in toward the contact point ---
@@ -189,19 +207,21 @@ export class CameraDirector {
           const q = Math.sin(clamp(this.impactTimer / this.impactDuration, 0, 1) * Math.PI);
           const amount = q * (0.35 + 0.65 * Math.min(1, this.impactStrength / 6));
           _dir.set(this.impactPoint.x, this.impactPoint.y, this.impactPoint.z);
-          const ipLook = _dir.clone();
-          ipLook.y = 0.026;
-          const toward = ipLook.clone().sub(pos).normalize();
-          pos.addScaledVector(toward, 0.085 * amount);
-          look.lerp(ipLook, 0.55 * amount);
+          _impactLook.copy(_dir);
+          _impactLook.y = 0.026;
+          _toward.copy(_impactLook).sub(pos).normalize();
+          pos.addScaledVector(_toward, 0.085 * amount);
+          look.lerp(_impactLook, 0.55 * amount);
           fov -= 3.4 * amount;
           this.substate = 'impact';
         } else if (this.recoveryTimer > 0) {
           this.recoveryTimer = Math.max(0, this.recoveryTimer - dt);
           const q = Math.sin(clamp(this.recoveryTimer / 0.8, 0, 1) * Math.PI);
           // gently pull back up and re-centre the whole dish
-          pos.lerp(V(ox * 0.9, 0.575, 0.71 + oz * 0.35), 0.35 * q);
-          look.lerp(V(mx * 0.5, 0.01, mz * 0.5), 0.3 * q);
+          _tmpVec.set(ox * 0.9, 0.575, 0.71 + oz * 0.35);
+          pos.lerp(_tmpVec, 0.35 * q);
+          _tmpVec.set(mx * 0.5, 0.01, mz * 0.5);
+          look.lerp(_tmpVec, 0.3 * q);
           fov = lerp(fov, ovFov + 0.5, 0.4 * q);
           this.substate = 'recovery';
         } else {
@@ -220,11 +240,15 @@ export class CameraDirector {
 
       case 'closeup': {
         // slow-motion finish: orbit low and close around the loser / clash point
-        let focus;
+        const focus = _focus;
         if (ctx?.finishFocus) {
-          focus = new THREE.Vector3(ctx.finishFocus.x, ctx.finishFocus.y || 0.03, ctx.finishFocus.z);
+          focus.set(ctx.finishFocus.x, ctx.finishFocus.y || 0.03, ctx.finishFocus.z);
+        } else if (this.focusId === 'player') {
+          focus.copy(P);
+        } else if (this.focusId === 'rival') {
+          focus.copy(R);
         } else {
-          focus = this.focusId === 'player' ? P.clone() : this.focusId === 'rival' ? R.clone() : P.clone().lerp(R, 0.5);
+          focus.copy(P).lerp(R, 0.5);
         }
         if (focus.lengthSq() < 1e-6) focus.set(0, 0.04, 0);
         const fr = Math.hypot(focus.x, focus.z);
@@ -259,7 +283,10 @@ export class CameraDirector {
 
       case 'victory':
       case 'defeat': {
-        const win = this.focusId === 'player' ? P : this.focusId === 'rival' ? R : P.clone().lerp(R, 0.5);
+        const win = _win;
+        if (this.focusId === 'player') win.copy(P);
+        else if (this.focusId === 'rival') win.copy(R);
+        else win.copy(P).lerp(R, 0.5);
         if (win.lengthSq() < 1e-6) win.set(0, 0.04, 0);
         const ang = this.orbitAngle + this.modeTime * (this.mode === 'victory' ? 0.3 : 0.2);
         const r = this.mode === 'victory' ? 0.34 : 0.42;

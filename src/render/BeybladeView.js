@@ -72,6 +72,7 @@ export class BeybladeView {
     this.haloFrac = 0;
     this.activeSpin = 0;
     this.frozenY = 0;
+    this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
   }
 
   _upgradeMaterials(faceTexture) {
@@ -244,8 +245,8 @@ export class BeybladeView {
     const tiltB = 0.05;
     const tx = Math.sin(time * 1.3 + (this.isPlayer ? 0 : 1.8)) * tiltA;
     const tz = Math.cos(time * 1.1 + (this.isPlayer ? 0.5 : 2.6)) * tiltB;
-    const e = new THREE.Euler(tx, this.idleYaw, tz, 'YXZ');
-    this.root.quaternion.setFromEuler(e);
+    this._euler.set(tx, this.idleYaw, tz, 'YXZ');
+    this.root.quaternion.setFromEuler(this._euler);
     this.root.position.set(x, y + Math.sin(time * 1.6 + (this.isPlayer ? 0 : 1.2)) * bob, z);
     this.activeSpin = spinRate;
   }

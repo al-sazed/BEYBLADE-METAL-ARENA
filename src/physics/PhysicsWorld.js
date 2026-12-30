@@ -35,6 +35,13 @@ export class PhysicsWorld {
     this.time = 0;
     this.callbacks = {};
     this.stats = { collisions: 0, majorImpacts: 0 };
+    // Reused Rapier vector/rotation targets: no allocation in the 360 Hz step.
+    this._sPos = { x: 0, y: 0, z: 0 };
+    this._sRot = { x: 0, y: 0, z: 0, w: 1 };
+    this._sVel = { x: 0, y: 0, z: 0 };
+    this._sAng = { x: 0, y: 0, z: 0 };
+    this._sOut = { x: 0, y: 0, z: 0 };
+    this._sOutRot = { x: 0, y: 0, z: 0, w: 1 };
   }
 
   init() {
@@ -51,6 +58,16 @@ export class PhysicsWorld {
       .setRestitution(0.24)
       .setCollisionGroups(groups(GROUP_STADIUM, GROUP_BEY));
     this.stadiumCollider = this.world.createCollider(groundDesc, groundBody);
+    // Reused per-step drain callback (avoids allocating a closure 360×/s).
+    this._drainOne = (h1, h2, started) => {
+      if (!started) return;
+      const a = this.colliderMap.get(h1);
+      const b = this.colliderMap.get(h2);
+      const hit = a || b;
+      if (!hit || hit.part !== 'body' || !hit.bey.alive || !hit.bey.launched) return;
+      const otherHandle = a ? h2 : h1;
+      if (otherHandle === this.stadiumCollider.handle) this._onWallHit(hit.bey);
+    };
     return this;
   }
 
@@ -171,9 +188,12 @@ export class PhysicsWorld {
   launchBey(bey, { dirX = 0, dirZ = -1, speed = 3.0, spin = 220 } = {}) {
     const len = Math.hypot(dirX, dirZ) || 1;
     const rb = bey.rb;
+    const out = this._sOut;
     rb.setGravityScale(1, true);
-    rb.setLinvel({ x: (dirX / len) * speed, y: 0.0, z: (dirZ / len) * speed }, true);
-    rb.setAngvel({ x: 0, y: spin, z: 0 }, true);
+    out.x = (dirX / len) * speed; out.y = 0; out.z = (dirZ / len) * speed;
+    rb.setLinvel(out, true);
+    out.x = 0; out.y = spin; out.z = 0;
+    rb.setAngvel(out, true);
     bey.spin = spin;
     bey.launched = true;
     bey.launchTime = this.time;
@@ -223,17 +243,21 @@ export class PhysicsWorld {
     // velocity, so a rush from a slow drift and a rush from a charge both peak
     // at the same readable rush speed (p.rushSpeed) rather than compounding
     // into a launch over the rim.
-    const lv = bey.rb.linvel();
+    const lv = bey.rb.linvel(this._sVel);
     const along = lv.x * dx + lv.z * dz;
     const sideX = (lv.x - dx * along) * 0.55;
     const sideZ = (lv.z - dz * along) * 0.55;
     const rushAlong = along < p.rushSpeed ? p.rushSpeed : along;
-    bey.rb.setLinvel({ x: dx * rushAlong + sideX, y: lv.y, z: dz * rushAlong + sideZ }, true);
-    bey.rb.applyImpulse({ x: 0, y: m * 0.22, z: 0 }, true);
+    const out = this._sOut;
+    out.x = dx * rushAlong + sideX; out.y = lv.y; out.z = dz * rushAlong + sideZ;
+    bey.rb.setLinvel(out, true);
+    out.x = 0; out.y = m * 0.22; out.z = 0;
+    bey.rb.applyImpulse(out, true);
     // attacking flurry costs a sliver of spin
     bey.spin = Math.max(0, bey.spin - p.rushSpinCost);
-    const av = bey.rb.angvel();
-    bey.rb.setAngvel({ x: av.x, y: Math.sign(av.y || 1) * bey.spin, z: av.z }, true);
+    const av = bey.rb.angvel(this._sAng);
+    out.x = av.x; out.y = Math.sign(av.y || 1) * bey.spin; out.z = av.z;
+    bey.rb.setAngvel(out, true);
     this.callbacks.onRush?.(bey, dx, dz);
     return true;
   }
@@ -292,48 +316,52 @@ export class PhysicsWorld {
       const tired = bey.stamina <= 0.01 ? 0.4 : 1;
       const accel = p.moveAccel * (0.34 + 0.66 * spinFrac) * (bey.guarding ? 0.32 : 1) * tired * (bey.rushTimer > 0 ? 0.2 : 1);
       const m = bey.mass;
-      const v = rb.linvel();
+      const v = rb.linvel(this._sVel);
       // limit top speed for controllable, readable movement (external impulses can exceed it)
       const maxSp = p.maxSpeed * (0.5 + 0.5 * spinFrac) * (bey.guarding ? 0.55 : 1);
       const along = v.x * mx + v.z * mz;
       const throttled = along > maxSp ? 0.12 : 1;
       // steady thrust over this fixed step (applyImpulse -> force * dt; using
       // addForce here would accumulate persistently across Rapier steps)
-      rb.applyImpulse({ x: mx * accel * m * throttled * dt, y: 0, z: mz * accel * m * throttled * dt }, true);
+      const out = this._sOut;
+      out.x = mx * accel * m * throttled * dt; out.y = 0; out.z = mz * accel * m * throttled * dt;
+      rb.applyImpulse(out, true);
       // light brake when above the control speed so inputs feel crisp
       if (along > maxSp * 1.25 && bey.rushTimer <= 0) {
         const k = Math.max(0, 1 - 3.2 * dt);
-        rb.setLinvel({ x: v.x * k, y: v.y, z: v.z * k }, true);
+        out.x = v.x * k; out.y = v.y; out.z = v.z * k;
+        rb.setLinvel(out, true);
       }
     }
   }
 
   _applyGyro(bey, dt) {
     const rb = bey.rb;
-    const q = rb.rotation();
+    const q = rb.rotation(this._sRot);
     // world-space up axis of the top: (0,1,0) rotated by q
     const upX = 2 * (q.x * q.y - q.w * q.z);
     const upY = 1 - 2 * (q.x * q.x + q.z * q.z);
     const upZ = 2 * (q.y * q.z + q.w * q.x);
     const spinFrac = Math.min(1, Math.max(0, Math.abs(bey.spin) / bey.maxSpin));
-    const av = rb.angvel();
+    const av = rb.angvel(this._sAng);
+    const out = this._sOut;
     // gyroscopic righting: stronger with more spin; guard adds extra stability
     const power = spinFrac * (bey.guarding ? 1.35 : 1) * (bey.rushTimer > 0 ? 0.85 : 1);
     if (power > 0.005) {
       const k = 5200; // angular acceleration (rad/s^2) per radian of tilt
       const ax = -upZ, az = upX;
-      rb.applyTorqueImpulse({ x: ax * bey.inertia * k * power * dt, y: 0, z: az * bey.inertia * k * power * dt }, true);
+      out.x = ax * bey.inertia * k * power * dt; out.y = 0; out.z = az * bey.inertia * k * power * dt;
+      rb.applyTorqueImpulse(out, true);
     }
     // precession / wobble damping, scaled by spin
     const dampXZ = Math.exp(-(2.0 + 22.0 * power) * dt);
     // subtle disequilibrium wobble as spin runs low (only while still alive)
     if (bey.alive && spinFrac < 0.35 && spinFrac > 0.02) {
       const wob = (0.35 - spinFrac) * 5.5;
-      rb.applyTorqueImpulse({
-        x: Math.sin(this.time * 9.0 + (bey.isAI ? 1.7 : 0)) * bey.inertia * wob * dt,
-        y: 0,
-        z: Math.cos(this.time * 7.3 + (bey.isAI ? 0.4 : 0)) * bey.inertia * wob * dt,
-      }, true);
+      out.x = Math.sin(this.time * 9.0 + (bey.isAI ? 1.7 : 0)) * bey.inertia * wob * dt;
+      out.y = 0;
+      out.z = Math.cos(this.time * 7.3 + (bey.isAI ? 0.4 : 0)) * bey.inertia * wob * dt;
+      rb.applyTorqueImpulse(out, true);
     }
     bey.upY = upY;
   }
@@ -341,9 +369,9 @@ export class PhysicsWorld {
   _postStep(bey, dt) {
     const p = bey.def.physics;
     const rb = bey.rb;
-    const t = rb.translation();
-    const r = rb.rotation();
-    const v = rb.linvel();
+    const t = rb.translation(this._sPos);
+    const r = rb.rotation(this._sRot);
+    const v = rb.linvel(this._sVel);
     bey.pos.x = t.x; bey.pos.y = t.y; bey.pos.z = t.z;
     bey.quat.x = r.x; bey.quat.y = r.y; bey.quat.z = r.z; bey.quat.w = r.w;
     bey.vel.x = v.x; bey.vel.y = v.y; bey.vel.z = v.z;
@@ -352,7 +380,7 @@ export class PhysicsWorld {
     // bey.spin is the authoritative yaw rate: Rapier contact impulses can
     // otherwise trade large chunks of yaw for tiny tilt during a wall hit.
     // Wall/friction spin loss is applied explicitly in _onWallHit/_loseSpin.
-    let av = rb.angvel();
+    const av = rb.angvel(this._sAng);
     let spin = bey.spin;
     const absSpin = Math.abs(spin);
     const sign = spin >= 0 ? 1 : -1;
@@ -369,10 +397,13 @@ export class PhysicsWorld {
     if (sign < 0 && spin > 0 && bey.alive) spin = 0;
 
     const dampXZ = Math.exp(-(bey.alive ? 1.0 : 0.25) * dt);
+    const out = this._sOut;
     if (bey.alive) {
-      rb.setAngvel({ x: av.x * dampXZ, y: spin, z: av.z * dampXZ }, true);
+      out.x = av.x * dampXZ; out.y = spin; out.z = av.z * dampXZ;
+      rb.setAngvel(out, true);
     } else {
-      rb.setAngvel({ x: av.x, y: spin, z: av.z }, true);
+      out.x = av.x; out.y = spin; out.z = av.z;
+      rb.setAngvel(out, true);
     }
     bey.spin = spin;
 
@@ -387,7 +418,8 @@ export class PhysicsWorld {
       if (bey.pos.y < groundY + 0.03) {
         const vyMax = this.time - bey.lastHitTime < 0.25 ? 1.35 : 0.95;
         if (v.y > vyMax) {
-          rb.setLinvel({ x: v.x, y: vyMax, z: v.z }, true);
+          out.x = v.x; out.y = vyMax; out.z = v.z;
+          rb.setLinvel(out, true);
           bey.vel.y = vyMax;
         }
       }
@@ -401,7 +433,8 @@ export class PhysicsWorld {
       const sp3 = Math.hypot(v.x, v.y, v.z);
       if (sp3 > 7) {
         const k = 7 / sp3;
-        rb.setLinvel({ x: v.x * k, y: v.y * k, z: v.z * k }, true);
+        out.x = v.x * k; out.y = v.y * k; out.z = v.z * k;
+        rb.setLinvel(out, true);
       }
     }
 
@@ -409,20 +442,23 @@ export class PhysicsWorld {
   }
 
   _resetBey(bey) {
-    bey.rb.setTranslation({ x: 0, y: 0.05, z: 0 }, true);
-    bey.rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    bey.rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    bey.rb.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    const out = this._sOut;
+    out.x = 0; out.y = 0.05; out.z = 0;
+    bey.rb.setTranslation(out, true);
+    out.x = 0; out.y = 0; out.z = 0;
+    bey.rb.setLinvel(out, true);
+    bey.rb.setAngvel(out, true);
+    const rot = this._sOutRot;
+    rot.x = 0; rot.y = 0; rot.z = 0; rot.w = 1;
+    bey.rb.setRotation(rot, true);
     bey.spin = 0; bey.vel.x = bey.vel.y = bey.vel.z = 0; bey.upY = 1;
   }
 
   /** Resolve bey-vs-bey contact with impulses and spin damage. */
   _checkBeyCollisions() {
-    const [a, b] = this.beys;
+    const a = this.beys[0];
+    const b = this.beys[1];
     if (!a || !b || !a.launched || !b.launched) return;
-    // Once either top is out the round is decided; play out the finish
-    // cinematically without further top-on-top impacts.
-    if (!a.alive || !b.alive) return;
     // ignore beys that have clearly left the stadium or are airborne apart
     if (a.out || b.out) return;
     const dx = b.pos.x - a.pos.x;
@@ -430,22 +466,46 @@ export class PhysicsWorld {
     const dist = Math.hypot(dx, dz);
     const sumR = a.def.physics.bodyRadius + b.def.physics.bodyRadius;
     if (dist > sumR + 0.0008) return;
-    if (Math.abs(a.pos.y - b.pos.y) > 0.034) return;
+    const dead = !a.alive || !b.alive;
+    if (Math.abs(a.pos.y - b.pos.y) > (dead ? 0.09 : 0.034)) return;
+    if (dead) {
+      this._separatePair(a, b, dist, dx, dz, sumR);
+      return;
+    }
     // The top edges touching is still a clash; treat any horizontal overlap as contact.
     this._onBeyClash(a, b, 1, 2, dist, dx, dz);
   }
 
+  /** After the round is decided, keep a dead/toppled top from sitting inside the winner. */
+  _separatePair(a, b, dist, dx, dz, sumR) {
+    const overlap = sumR - dist;
+    if (overlap <= 0) return;
+    let nx = 1, nz = 0;
+    if (dist > 1e-5) { nx = dx / dist; nz = dz / dist; }
+    const total = Math.min(0.006, overlap * 0.5);
+    const aShare = a.alive && !b.alive ? 0.25 : !a.alive && b.alive ? 0.75 : 0.5;
+    const bShare = 1 - aShare;
+    const pos = this._sPos;
+    pos.x = a.pos.x - nx * total * aShare; pos.y = a.pos.y; pos.z = a.pos.z - nz * total * aShare;
+    a.rb.setTranslation(pos, true);
+    pos.x = b.pos.x + nx * total * bShare; pos.y = b.pos.y; pos.z = b.pos.z + nz * total * bShare;
+    b.rb.setTranslation(pos, true);
+    a.pos.x -= nx * total * aShare; a.pos.z -= nz * total * aShare;
+    b.pos.x += nx * total * bShare; b.pos.z += nz * total * bShare;
+    const invA = 1 / a.mass, invB = 1 / b.mass;
+    const closing = -((b.vel.x - a.vel.x) * nx + (b.vel.z - a.vel.z) * nz);
+    if (closing > 0) {
+      const jn = (closing * 1.05) / (invA + invB);
+      const out = this._sOut;
+      out.x = -nx * jn; out.y = 0; out.z = -nz * jn;
+      a.rb.applyImpulse(out, true);
+      out.x = nx * jn; out.y = 0; out.z = nz * jn;
+      b.rb.applyImpulse(out, true);
+    }
+  }
+
   _drainEvents() {
-    this.eventQueue.drainCollisionEvents((h1, h2, started) => {
-      if (!started) return;
-      const a = this.colliderMap.get(h1);
-      const b = this.colliderMap.get(h2);
-      const hit = a || b;
-      const otherHandle = a ? h2 : h1;
-      if (hit && hit.part === 'body' && otherHandle === stadiumHandle) {
-        this._onWallHit(hit.bey);
-      }
-    });
+    this.eventQueue.drainCollisionEvents(this._drainOne);
   }
 
   _onBeyClash(a, b, h1, h2, dist, dx, dz) {
@@ -498,8 +558,11 @@ export class PhysicsWorld {
       const overlap = Math.max(0, sumR - dist);
       const bias = overlap > 0 ? overlap * 38 : 0;
       const jn2 = jn + bias / (invA + invB);
-      a.rb.applyImpulse({ x: -nx * jn2, y: 0, z: -nz * jn2 }, true);
-      b.rb.applyImpulse({ x: nx * jn2, y: 0, z: nz * jn2 }, true);
+      const out = this._sOut;
+      out.x = -nx * jn2; out.y = 0; out.z = -nz * jn2;
+      a.rb.applyImpulse(out, true);
+      out.x = nx * jn2; out.y = 0; out.z = nz * jn2;
+      b.rb.applyImpulse(out, true);
     }
 
     // --- clash pop + separation impulse (real impulses, no teleporting) ----
@@ -512,18 +575,23 @@ export class PhysicsWorld {
     const sepB = sep * b.def.physics.knockback * bGuard * (b.rushTimer > 0 ? 1.12 : 1);
     const popA = pop * a.def.physics.popScale * (a.guarding ? 0.62 : 1);
     const popB = pop * b.def.physics.popScale * (b.guarding ? 0.62 : 1);
-    a.rb.applyImpulse({ x: -nx * a.mass * sepA, y: a.mass * popA, z: -nz * a.mass * sepA }, true);
-    b.rb.applyImpulse({ x: nx * b.mass * sepB, y: b.mass * popB, z: nz * b.mass * sepB }, true);
+    const out = this._sOut;
+    out.x = -nx * a.mass * sepA; out.y = a.mass * popA; out.z = -nz * a.mass * sepA;
+    a.rb.applyImpulse(out, true);
+    out.x = nx * b.mass * sepB; out.y = b.mass * popB; out.z = nz * b.mass * sepB;
+    b.rb.applyImpulse(out, true);
 
     // Cap the impulse-induced launch speed so a rush cannot turn a routine
     // centre clash into a bey flying metres out of the arena.
-    for (const bey of [a, b]) {
-      const lv = bey.rb.linvel();
+    for (let i = 0; i < 2; i++) {
+      const bey = i === 0 ? a : b;
+      const lv = bey.rb.linvel(this._sVel);
       const sp = Math.hypot(lv.x, lv.z);
       const maxH = bey.rushTimer > 0 ? 3.6 : 2.9;
       if (sp > maxH) {
         const k = maxH / sp;
-        bey.rb.setLinvel({ x: lv.x * k, y: Math.min(lv.y, 1.25), z: lv.z * k }, true);
+        out.x = lv.x * k; out.y = Math.min(lv.y, 1.25); out.z = lv.z * k;
+        bey.rb.setLinvel(out, true);
       }
     }
 
@@ -544,10 +612,12 @@ export class PhysicsWorld {
 
   _loseSpin(bey, amount) {
     if (!bey.alive) return;
-    const av = bey.rb.angvel();
+    const av = bey.rb.angvel(this._sAng);
     const sign = av.y >= 0 ? 1 : -1;
     bey.spin = Math.max(0, bey.spin - amount);
-    bey.rb.setAngvel({ x: av.x, y: sign * bey.spin, z: av.z }, true);
+    const out = this._sOut;
+    out.x = av.x; out.y = sign * bey.spin; out.z = av.z;
+    bey.rb.setAngvel(out, true);
     // being hit costs a little balance/stamina
     bey.stamina = Math.max(0, bey.stamina - amount * 0.5);
   }
@@ -567,11 +637,13 @@ export class PhysicsWorld {
     // scraping the banked wall bleeds spin and a little outward momentum
     this._loseSpin(bey, 0.45 + strength * 1.6);
     const r = Math.hypot(bey.pos.x, bey.pos.z) || 1;
-    const lv = bey.rb.linvel();
+    const lv = bey.rb.linvel(this._sVel);
     const outN = (lv.x * bey.pos.x + lv.z * bey.pos.z) / r;
     if (outN > 0) {
       const k = 0.22 * strength;
-      bey.rb.setLinvel({ x: lv.x - (bey.pos.x / r) * outN * k, y: lv.y, z: lv.z - (bey.pos.z / r) * outN * k }, true);
+      const out = this._sOut;
+      out.x = lv.x - (bey.pos.x / r) * outN * k; out.y = lv.y; out.z = lv.z - (bey.pos.z / r) * outN * k;
+      bey.rb.setLinvel(out, true);
     }
     const pr = Math.min(0.438, r + 0.016);
     this.callbacks.onWall?.({

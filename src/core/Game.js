@@ -61,6 +61,18 @@ export class Game {
     this.aiLaunched = false;
     this.aiLaunchTimer = 0;
     this.aiPlan = null;
+    // Title-screen attract match (AI vs AI). Reset on every arena round.
+    this.attract = {
+      active: false,
+      resetTimer: 0,
+      duration: 0,
+      launchPlayer: 0,
+      launchRival: 0,
+      playerLaunched: false,
+      rivalLaunched: false,
+      aiPlayer: null,
+      aiRival: null,
+    };
 
     this.launch = { charging: false, holdT: 0, power: 0, aim: 0, autoLeft: AUTO_LAUNCH_TIME, tickT: 0 };
     this.launchLock = 0;
@@ -83,6 +95,13 @@ export class Game {
     this.viewEnter = {};
     this.viewEnterT = 1;
     this.idlePos = {};
+
+    // Reused per-frame payloads (avoid allocating in the hot loop).
+    this._ctxObj = { player: null, rival: null, aspect: 1, aim: 0, finishFocus: null };
+    this._accentState = { active: false, frac: 0, alive: true, guarding: false, rushing: false };
+    this._audioState = { active: false, frac: 0, alive: true, rushing: false, guarding: false, pan: 0 };
+    this._activeBeys = [null, null];
+    this._launchUiState = { power: 0, aim: 0, aimMax: AIM_MAX, autoLeft: AUTO_LAUNCH_TIME, charging: false };
 
     // adaptive resolution (keeps things smooth on modest GPUs)
     this._frameEma = 16;
@@ -251,9 +270,18 @@ export class Game {
       onImpact: (e) => this._onImpact(e),
       onWall: (e) => this._onWall(e),
       onRush: (bey, dx, dz) => this._onRush(bey, dx, dz),
-      onOut: (bey) => this._triggerFinish(bey, 'ko'),
-      onSpinOut: (bey) => this._triggerFinish(bey, 'spin'),
+      onOut: (bey) => this._onBeyOut(bey, 'ko'),
+      onSpinOut: (bey) => this._onBeyOut(bey, 'spin'),
     };
+  }
+
+  /** A top left the arena: attract rounds simply loop, matches go to slow-mo. */
+  _onBeyOut(bey, method) {
+    if (this.state === 'menu') {
+      this._attractRoundOver(bey);
+      return;
+    }
+    this._triggerFinish(bey, method);
   }
 
   _resize() {
@@ -309,13 +337,13 @@ export class Game {
   }
 
   _ctx() {
-    return {
-      player: this.playerBey,
-      rival: this.rivalBey,
-      aspect: this.camera.aspect,
-      aim: this.launch?.aim || 0,
-      finishFocus: this.finishFocus,
-    };
+    const ctx = this._ctxObj;
+    ctx.player = this.playerBey;
+    ctx.rival = this.rivalBey;
+    ctx.aspect = this.camera.aspect;
+    ctx.aim = this.launch?.aim || 0;
+    ctx.finishFocus = this.finishFocus;
+    return ctx;
   }
 
   /* ================================================================== */
@@ -335,6 +363,10 @@ export class Game {
     this.finishTimer = 0;
     this.accumulator = 0;
     this.timeScale = 1;
+    this.attract.active = false;
+    this.attract.resetTimer = 0;
+    this.attract.aiPlayer = null;
+    this.attract.aiRival = null;
     this.audio.detachSpinVoices?.();
     for (const view of Object.values(this.views)) view.resetAccents();
   }
@@ -359,6 +391,8 @@ export class Game {
     this.ui.setState('menu');
     this.audio.setPaused(false);
     this.director.setMode('menu');
+    this._startAttractRound();
+    this.env.setTitleMode(true);
   }
 
   startFromMenu() {
@@ -384,6 +418,7 @@ export class Game {
     this.ui.setSelected(this.selectedId);
     this.audio.setPaused(false);
     this.director.setMode('select');
+    this.env.setTitleMode(false);
   }
 
   selectBey(id) {
@@ -448,6 +483,7 @@ export class Game {
     this.ui.setMatchup(this.playerDef, this.rivalDef);
     this.ui.setLaunch({ power: 0, aim: 0, aimMax: AIM_MAX, autoLeft: AUTO_LAUNCH_TIME, charging: false });
     this.director.setMode('launch');
+    this.env.setTitleMode(false);
     this._ensureAudioVoices();
 
     // prime the visual blend
@@ -478,16 +514,137 @@ export class Game {
   }
 
   /* ================================================================== */
+  /* Title-screen attract match                                          */
+  /* ================================================================== */
+
+  /** Start (or restart) a looping AI-vs-AI bout inside the bowl. */
+  _startAttractRound() {
+    const A = this.attract;
+    this.physics.clear();
+    this.playerBey = null;
+    this.rivalBey = null;
+    this.ai = null;
+    this.finishStarted = false;
+    this.finishInfo = null;
+    this.finishFocus = null;
+    this.accumulator = 0;
+    this.timeScale = 1;
+    A.duration = 0;
+    A.resetTimer = 0;
+    A.playerLaunched = false;
+    A.rivalLaunched = false;
+    A.launchPlayer = 0.55 + Math.random() * 0.25;
+    A.launchRival = 0.82 + Math.random() * 0.28;
+
+    const sP = LAUNCH_SPOTS.player;
+    const sR = LAUNCH_SPOTS.rival;
+    this.playerBey = this.physics.spawnBey(this.playerDef, { isAI: true, x: sP.x, z: sP.z, yaw: 0.12 });
+    this.rivalBey = this.physics.spawnBey(this.rivalDef, { isAI: true, x: sR.x, z: sR.z, yaw: -0.16 });
+    A.aiPlayer = new AIController(this.physics, this.playerBey, this.rivalBey, Math.random);
+    A.aiRival = new AIController(this.physics, this.rivalBey, this.playerBey, Math.random);
+    A.active = true;
+
+    // Glide both tops from their previous display pose into the launch spots.
+    this.viewEnter = {};
+    for (const id of BEYBLADE_LIST) {
+      const v = this.views[id];
+      this.viewEnter[id] = { pos: v.root.position.clone(), quat: v.root.quaternion.clone() };
+    }
+    this.viewEnterT = 0;
+    this.effects.clear();
+    this.audio.detachSpinVoices?.();
+    for (const view of Object.values(this.views)) view.resetAccents();
+    this._ensureAudioVoices();
+  }
+
+  _launchAttractBey(bey, def, isPlayer) {
+    if (!bey || !bey.alive) return;
+    const quality = 0.86 + Math.random() * 0.12;
+    const spin = def.physics.maxSpin * (0.84 + 0.16 * quality);
+    const speed = 1.9 + 0.65 * quality;
+    const foe = isPlayer ? this.rivalBey : this.playerBey;
+    let dx = foe ? foe.pos.x - bey.pos.x : 0;
+    let dz = foe ? foe.pos.z - bey.pos.z : -1;
+    const len = Math.hypot(dx, dz) || 1;
+    dx /= len;
+    dz /= len;
+    const err = (Math.random() - 0.5) * 0.26;
+    const c = Math.cos(err);
+    const s = Math.sin(err);
+    const dirX = dx * c - dz * s;
+    const dirZ = dx * s + dz * c;
+    this.physics.launchBey(bey, { dirX, dirZ, speed, spin });
+    this.audio.launch(quality, isPlayer ? -0.12 : 0.22);
+    this.effects.launch({ x: bey.pos.x, y: bey.pos.y, z: bey.pos.z }, dirX, dirZ, def.accent, quality);
+    this.director.nudge(0.28 + quality * 0.2);
+  }
+
+  /** Step the title-screen bout; loops into a fresh round when it is decided. */
+  _updateAttract(raw) {
+    const A = this.attract;
+    if (!A.active) return;
+    const p = this.playerBey;
+    const r = this.rivalBey;
+    if (!p || !r) return;
+
+    if (A.resetTimer > 0) {
+      A.resetTimer -= raw;
+      if (A.resetTimer <= 0) {
+        this._startAttractRound();
+        return;
+      }
+    } else {
+      A.duration += raw;
+      if (!A.playerLaunched) {
+        A.launchPlayer -= raw;
+        if (A.launchPlayer <= 0) {
+          A.playerLaunched = true;
+          this._launchAttractBey(p, this.playerDef, true);
+        }
+      }
+      if (!A.rivalLaunched) {
+        A.launchRival -= raw;
+        if (A.launchRival <= 0) {
+          A.rivalLaunched = true;
+          this._launchAttractBey(r, this.rivalDef, false);
+        }
+      }
+      // Hard cap so a stalemate can never freeze the title loop.
+      if (A.duration > 34) this._attractRoundOver(null);
+    }
+
+    A.aiPlayer?.update(raw);
+    A.aiRival?.update(raw);
+    this._stepSim(raw, 1);
+  }
+
+  _attractRoundOver(loser) {
+    const A = this.attract;
+    if (this.state !== 'menu' || !A.active || A.resetTimer > 0) return;
+    A.resetTimer = 1.45;
+    if (loser) {
+      const pos = { x: loser.pos.x, y: loser.pos.y, z: loser.pos.z };
+      this.effects.finish(pos, loser.def.accent, loser.out);
+      this.audio.finish();
+      this.director.registerImpact(3.4, pos);
+    }
+  }
+
+  /* ================================================================== */
   /* Launch phase                                                        */
   /* ================================================================== */
 
   _applyLaunchViewBlend() {
     const k = smoothstep(0, 1, clamp01(this.viewEnterT));
-    const pairs = [
-      [this.playerDef.id, this.playerBey],
-      [this.rivalDef.id, this.rivalBey],
-    ];
-    for (const [id, bey] of pairs) {
+    const accent = this._accentState;
+    accent.active = false;
+    accent.frac = 0;
+    accent.alive = true;
+    accent.guarding = false;
+    accent.rushing = false;
+    for (let i = 0; i < 2; i++) {
+      const id = i === 0 ? this.playerDef.id : this.rivalDef.id;
+      const bey = i === 0 ? this.playerBey : this.rivalBey;
       if (!bey) continue;
       const v = this.views[id];
       const e = this.viewEnter[id];
@@ -496,7 +653,7 @@ export class Game {
       _q.set(bey.quat.x, bey.quat.y, bey.quat.z, bey.quat.w);
       v.root.position.lerpVectors(e.pos, _p, k);
       v.root.quaternion.slerpQuaternions(e.quat, _q, k);
-      v.updateAccents(0, { active: false, frac: 0, alive: true, guarding: false, rushing: false }, this.elapsed);
+      v.updateAccents(0, accent, this.elapsed);
       v.placeGlow(0, 0, 0, false);
     }
   }
@@ -549,13 +706,13 @@ export class Game {
       }
     }
 
-    this.ui.setLaunch({
-      power: L.charging ? L.power : 0,
-      aim: L.aim,
-      aimMax: AIM_MAX,
-      autoLeft: L.autoLeft,
-      charging: L.charging,
-    });
+    const uiState = this._launchUiState;
+    uiState.power = L.charging ? L.power : 0;
+    uiState.aim = L.aim;
+    uiState.aimMax = AIM_MAX;
+    uiState.autoLeft = L.autoLeft;
+    uiState.charging = L.charging;
+    this.ui.setLaunch(uiState);
 
     // ---- visual blend from pedestals to the launch spots ----
     this.viewEnterT = Math.min(1, this.viewEnterT + raw / 0.34);
@@ -858,7 +1015,7 @@ export class Game {
       e.a.def.accent,
       e.b.def.accent,
     );
-    if (this.state === 'battle' && !this.finishStarted) {
+    if ((this.state === 'battle' && !this.finishStarted) || this.state === 'menu') {
       this.director.registerImpact(e.impact, e.position);
     }
   }
@@ -867,7 +1024,7 @@ export class Game {
     const pan = this._pan(e.position.x);
     this.audio.wall(e.strength, pan);
     this.effects.wall(e.position, e.bey.def.accent, e.strength);
-    if (this.state === 'battle' && !this.finishStarted) {
+    if ((this.state === 'battle' && !this.finishStarted) || this.state === 'menu') {
       this.director.nudge(e.strength * 0.55);
     }
   }
@@ -876,7 +1033,7 @@ export class Game {
     const pan = this._pan(bey.pos.x);
     this.audio.rush(pan);
     this.effects.rush({ x: bey.pos.x, y: bey.pos.y, z: bey.pos.z }, bey.def.accent, dx, dz);
-    if (this.state === 'battle') this.director.nudge(0.34);
+    if (this.state === 'battle' || this.state === 'menu') this.director.nudge(0.34);
   }
 
   /* ================================================================== */
@@ -884,6 +1041,12 @@ export class Game {
   /* ================================================================== */
 
   _updateIdle(raw, mode) {
+    const accent = this._accentState;
+    accent.active = false;
+    accent.frac = 0;
+    accent.alive = true;
+    accent.guarding = false;
+    accent.rushing = false;
     for (const id of BEYBLADE_LIST) {
       const view = this.views[id];
       const isPlayerChoice = id === this.playerDef.id;
@@ -911,36 +1074,45 @@ export class Game {
       dp.lerp(_v, damp(mode === 'menu' ? 2.5 : 2.9, raw));
 
       view.setIdle(raw, dp.x, dp.y, dp.z, rate, this.elapsed, bob);
-      view.updateAccents(raw, { active: false, frac: 0, alive: true, guarding: false, rushing: false }, this.elapsed);
+      view.updateAccents(raw, accent, this.elapsed);
       view.placeGlow(0, 0, 0, false);
     }
     if (mode === 'select') this.pedestals.update(this.selectedId, this.elapsed);
   }
 
-  _syncActiveViews(raw) {
+  _syncActiveViews(raw, blend = false) {
     const simDt = raw * this.timeScale;
-    const pairs = [
-      ['player', this.playerDef.id, this.playerBey],
-      ['rival', this.rivalDef.id, this.rivalBey],
-    ];
     const showHudGuard = this.state === 'battle' && !this.finishStarted;
+    const audioActive =
+      !this.paused &&
+      (this.state === 'battle' || this.state === 'finish' || this.state === 'menu');
+    const k = smoothstep(0, 1, clamp01(this.viewEnterT));
+    const accent = this._accentState;
+    const audio = this._audioState;
 
-    for (const [side, id, bey] of pairs) {
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? 'player' : 'rival';
+      const id = i === 0 ? this.playerDef.id : this.rivalDef.id;
+      const bey = i === 0 ? this.playerBey : this.rivalBey;
       if (!bey) continue;
       const view = this.views[id];
-      view.setPhysicsPose(bey);
+      const entry = blend ? this.viewEnter[id] : null;
+      if (entry) {
+        _p.set(bey.pos.x, bey.pos.y, bey.pos.z);
+        _q.set(bey.quat.x, bey.quat.y, bey.quat.z, bey.quat.w);
+        view.root.position.lerpVectors(entry.pos, _p, k);
+        view.root.quaternion.slerpQuaternions(entry.quat, _q, k);
+        view.activeSpin = bey.spin;
+      } else {
+        view.setPhysicsPose(bey);
+      }
       const frac = clamp01(Math.abs(bey.spin) / bey.maxSpin);
-      view.updateAccents(
-        simDt,
-        {
-          active: bey.launched,
-          frac,
-          alive: bey.alive,
-          guarding: bey.guarding && bey.alive && bey.launched,
-          rushing: bey.rushTimer > 0,
-        },
-        this.elapsed,
-      );
+      accent.active = bey.launched;
+      accent.frac = frac;
+      accent.alive = bey.alive;
+      accent.guarding = bey.guarding && bey.alive && bey.launched;
+      accent.rushing = bey.rushTimer > 0;
+      view.updateAccents(simDt, accent, this.elapsed);
       const gy = bowlHeight(Math.hypot(bey.pos.x, bey.pos.z)) + 0.003;
       view.placeGlow(bey.pos.x, gy, bey.pos.z, bey.launched && bey.alive);
 
@@ -953,18 +1125,18 @@ export class Game {
         this._guardPrev[side] = bey.guarding;
       }
 
-      const audioActive = !this.paused && (this.state === 'battle' || this.state === 'finish' || this.state === 'result');
-      this.audio.updateSpin(side, {
-        active: audioActive && bey.launched,
-        frac,
-        alive: bey.alive,
-        rushing: bey.rushTimer > 0,
-        guarding: bey.guarding,
-        pan: this._pan(bey.pos.x),
-      });
+      audio.active = audioActive && bey.launched;
+      audio.frac = frac;
+      audio.alive = bey.alive;
+      audio.rushing = bey.rushTimer > 0;
+      audio.guarding = bey.guarding;
+      audio.pan = this._pan(bey.pos.x);
+      this.audio.updateSpin(side, audio);
     }
 
-    this.effects.update(simDt, this.elapsed, [this.playerBey, this.rivalBey]);
+    this._activeBeys[0] = this.playerBey;
+    this._activeBeys[1] = this.rivalBey;
+    this.effects.update(simDt, this.elapsed, this._activeBeys);
   }
 
   _silenceViews() {
@@ -1075,7 +1247,15 @@ export class Game {
           this.startFromMenu();
           break;
         }
-        this._updateIdle(raw, 'menu');
+        this._updateAttract(raw);
+        if (this.state === 'menu' && this.playerBey && this.rivalBey) {
+          let blend = false;
+          if (this.viewEnterT < 1) {
+            this.viewEnterT = Math.min(1, this.viewEnterT + raw / 0.34);
+            blend = true;
+          }
+          this._syncActiveViews(raw, blend);
+        }
         this.director.update(raw, this._ctx());
         break;
       }
