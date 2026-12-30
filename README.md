@@ -9,6 +9,10 @@
 [![Vite](https://img.shields.io/badge/Vite-8.4-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f2b84b.svg)](LICENSE)
 
+<<<<<<< HEAD
+*Ride the gale. Stand like a wall.*
+=======
+>>>>>>> 12d5060 (cut)
 
 </div>
 
