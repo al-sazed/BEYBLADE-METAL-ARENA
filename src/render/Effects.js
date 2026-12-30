@@ -345,19 +345,19 @@ export class Effects {
     mat.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace(
         '#include <common>',
-        '#include <common>\\nattribute float instanceAlpha;\\nvarying float vInstanceAlpha;',
+        '#include <common>\nattribute float instanceAlpha;\nvarying float vInstanceAlpha;',
       );
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\\nvInstanceAlpha = instanceAlpha;',
+        '#include <begin_vertex>\nvInstanceAlpha = instanceAlpha;',
       );
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <common>',
-        '#include <common>\\nvarying float vInstanceAlpha;',
+        '#include <common>\nvarying float vInstanceAlpha;',
       );
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <color_fragment>',
-        '#include <color_fragment>\\ndiffuseColor.a *= vInstanceAlpha;',
+        '#include <color_fragment>\ndiffuseColor.a *= vInstanceAlpha;',
       );
     };
     mat.customProgramCacheKey = () => 'scratch-instanced-alpha-v1';
