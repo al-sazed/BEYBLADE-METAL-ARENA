@@ -102,31 +102,33 @@ export class PhysicsWorld {
       .setCanSleep(false);
     const rb = this.world.createRigidBody(rbDesc);
 
-    // main wheel/ring collider — a ring of small spheres rather than one
-    // cylinder. Spheres are rotation-invariant, so a 240 rad/s top does not
-    // jitter against the banked wall the way a spinning cylinder trimesh contact
-    // does; two rows approximate the wheel's top and bottom rim.
+    // Main wheel/ring collider: one ring of eight spheres instead of two
+    // nearly coincident rows. The original rows used 14.4 mm spheres, while
+    // their centres were only 0.6 mm apart on Pegasus and 2.9 mm on Leone.
+    // A single larger sphere per angle preserves the body's exact radial and
+    // vertical bounds while halving the stadium-facing collider count.
     const bodyH = p.bodyTop - p.bodyBottom;
-    const rimR = 0.0072;
+    const baseRimR = 0.0072;
+    const rimR = Math.max(0.004, bodyH * 0.5);
     const rimRing = Math.max(0.004, p.bodyRadius - rimR);
-    const rimRows = [p.bodyBottom + rimR, p.bodyTop - rimR];
+    const rimY = (p.bodyBottom + p.bodyTop) * 0.5;
+    // Keep the combined wheel-collider mass equal to the former 16-sphere ring.
+    const rimDensity = (p.density / 8) * Math.pow(baseRimR / rimR, 3);
     const bodyColliders = [];
-    for (const yy of rimRows) {
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-        const desc = R.ColliderDesc.ball(rimR)
-          .setTranslation(Math.cos(a) * rimRing, yy, Math.sin(a) * rimRing)
-          .setDensity(p.density / 16)
-          .setFriction(0)
-          .setRestitution(p.restitution)
-          .setFrictionCombineRule(R.CoefficientCombineRule.Min)
-          .setRestitutionCombineRule(R.CoefficientCombineRule.Min)
-          .setCollisionGroups(groups(GROUP_BEY, GROUP_STADIUM))
-          .setActiveEvents(R.ActiveEvents.COLLISION_EVENTS);
-        const c = this.world.createCollider(desc, rb);
-        bodyColliders.push(c);
-        this.colliderMap.set(c.handle, { bey: null, part: 'body' });
-      }
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const desc = R.ColliderDesc.ball(rimR)
+        .setTranslation(Math.cos(a) * rimRing, rimY, Math.sin(a) * rimRing)
+        .setDensity(rimDensity)
+        .setFriction(0)
+        .setRestitution(p.restitution)
+        .setFrictionCombineRule(R.CoefficientCombineRule.Min)
+        .setRestitutionCombineRule(R.CoefficientCombineRule.Min)
+        .setCollisionGroups(groups(GROUP_BEY, GROUP_STADIUM))
+        .setActiveEvents(R.ActiveEvents.COLLISION_EVENTS);
+      const c = this.world.createCollider(desc, rb);
+      bodyColliders.push(c);
+      this.colliderMap.set(c.handle, { bey: null, part: 'body' });
     }
     // (the map entries are bound to the bey object once it exists below)
     const bodyCollider = bodyColliders[0];
