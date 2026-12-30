@@ -326,25 +326,56 @@ export class Effects {
     this._scratchX = new THREE.Vector3();
     this._scratchZ = new THREE.Vector3();
     this._scratchMat = new THREE.Matrix4();
+    this._scratchObject = new THREE.Object3D();
+
+    // All skid marks share one material and one instanced draw call. Each
+    // instance carries its own alpha so the original independent fade is kept.
     const tex = makeScratchTexture();
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 1,
+      depthWrite: false,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <common>',
+        '#include <common>\\nattribute float instanceAlpha;\\nvarying float vInstanceAlpha;',
+      );
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\\nvInstanceAlpha = instanceAlpha;',
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <common>',
+        '#include <common>\\nvarying float vInstanceAlpha;',
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        '#include <color_fragment>\\ndiffuseColor.a *= vInstanceAlpha;',
+      );
+    };
+    mat.customProgramCacheKey = () => 'scratch-instanced-alpha-v1';
+
+    this.scratchAlphas = new Float32Array(MAX_SCRATCHES);
+    this.scratchGeo.setAttribute(
+      'instanceAlpha',
+      new THREE.InstancedBufferAttribute(this.scratchAlphas, 1).setUsage(THREE.DynamicDrawUsage),
+    );
+    this.scratchMesh = new THREE.InstancedMesh(this.scratchGeo, mat, MAX_SCRATCHES);
+    this.scratchMesh.count = MAX_SCRATCHES;
+    this.scratchMesh.frustumCulled = false;
+    this.scratchMesh.renderOrder = 1;
+    this.group.add(this.scratchMesh);
+
     this.scratches = [];
     for (let i = 0; i < MAX_SCRATCHES; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        map: tex,
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        toneMapped: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      });
-      const mesh = new THREE.Mesh(this.scratchGeo, mat);
-      mesh.visible = false;
-      mesh.renderOrder = 1;
-      this.group.add(mesh);
-      this.scratches.push({ mesh, mat, life: 0, maxLife: 1, baseOpacity: 0, active: false });
+      this.scratches.push({ life: 0, maxLife: 1, baseOpacity: 0, active: false });
     }
     this.scratchCursor = 0;
     this.scratchAccum = [0, 0];
@@ -558,7 +589,8 @@ export class Effects {
 
   /** Replace the oldest scratch decal in the fixed ring buffer. */
   _scratch(x, z, angle, length, width, opacity, life) {
-    const s = this.scratches[this.scratchCursor];
+    const index = this.scratchCursor;
+    const s = this.scratches[index];
     this.scratchCursor = (this.scratchCursor + 1) % this.scratches.length;
     const r = Math.hypot(x, z);
     const t = Math.min(1, r / STADIUM.bowlRadius);
@@ -569,14 +601,20 @@ export class Effects {
     this._scratchX.addScaledVector(this._scratchNormal, -this._scratchX.dot(this._scratchNormal)).normalize();
     this._scratchZ.crossVectors(this._scratchX, this._scratchNormal).normalize();
     this._scratchMat.makeBasis(this._scratchX, this._scratchNormal, this._scratchZ);
-    s.mesh.position.set(x, bowlHeight(r) + 0.0018, z);
-    s.mesh.quaternion.setFromRotationMatrix(this._scratchMat);
-    s.mesh.scale.set(length, 1, width);
+
+    const object = this._scratchObject;
+    object.position.set(x, bowlHeight(r) + 0.0018, z);
+    object.quaternion.setFromRotationMatrix(this._scratchMat);
+    object.scale.set(length, 1, width);
+    object.updateMatrix();
+    this.scratchMesh.setMatrixAt(index, object.matrix);
+    this.scratchMesh.instanceMatrix.needsUpdate = true;
+
     s.baseOpacity = Math.min(1, opacity);
     s.maxLife = s.life = life;
     s.active = true;
-    s.mat.opacity = s.baseOpacity;
-    s.mesh.visible = true;
+    this.scratchAlphas[index] = s.baseOpacity;
+    this.scratchGeo.attributes.instanceAlpha.needsUpdate = true;
   }
 
   /** One burst of velocity-aligned fire streaks, capped by the shared cooldown. */
@@ -929,12 +967,13 @@ export class Effects {
   clear() {
     this.sparks.clear();
     this.soft.clear();
-    for (const s of this.scratches) {
+    for (let i = 0; i < this.scratches.length; i++) {
+      const s = this.scratches[i];
       s.active = false;
       s.life = 0;
-      s.mat.opacity = 0;
-      s.mesh.visible = false;
+      this.scratchAlphas[i] = 0;
     }
+    this.scratchGeo.attributes.instanceAlpha.needsUpdate = true;
     this.scratchCursor = 0;
     this.scratchAccum[0] = 0;
     this.scratchAccum[1] = 0;
@@ -997,16 +1036,23 @@ export class Effects {
         8 + this.rng() * 3,
       );
     }
-    for (const s of this.scratches) {
+    let scratchAlphaChanged = false;
+    for (let i = 0; i < this.scratches.length; i++) {
+      const s = this.scratches[i];
       if (!s.active) continue;
       s.life -= dt;
       if (s.life <= 0) {
         s.active = false;
-        s.mesh.visible = false;
+        this.scratchAlphas[i] = 0;
+        scratchAlphaChanged = true;
         continue;
       }
       const u = s.life / s.maxLife;
-      s.mat.opacity = s.baseOpacity * u;
+      this.scratchAlphas[i] = s.baseOpacity * u;
+      scratchAlphaChanged = true;
+    }
+    if (scratchAlphaChanged) {
+      this.scratchGeo.attributes.instanceAlpha.needsUpdate = true;
     }
 
     this._updateFireSparks(dt);
