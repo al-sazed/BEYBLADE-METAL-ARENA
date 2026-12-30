@@ -1089,6 +1089,9 @@ export class Game {
     const k = smoothstep(0, 1, clamp01(this.viewEnterT));
     const accent = this._accentState;
     const audio = this._audioState;
+    // Slow-mo advances only 1-2 physics steps per frame (sometimes 0 on high
+    // refresh screens), so blend between steps to keep the motion even.
+    const alpha = clamp01(this.accumulator / PHYSICS_DT);
 
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? 'player' : 'rival';
@@ -1097,14 +1100,12 @@ export class Game {
       if (!bey) continue;
       const view = this.views[id];
       const entry = blend ? this.viewEnter[id] : null;
+      view.setPhysicsPose(bey, alpha);
       if (entry) {
-        _p.set(bey.pos.x, bey.pos.y, bey.pos.z);
-        _q.set(bey.quat.x, bey.quat.y, bey.quat.z, bey.quat.w);
+        _p.copy(view.root.position);
+        _q.copy(view.root.quaternion);
         view.root.position.lerpVectors(entry.pos, _p, k);
         view.root.quaternion.slerpQuaternions(entry.quat, _q, k);
-        view.activeSpin = bey.spin;
-      } else {
-        view.setPhysicsPose(bey);
       }
       const frac = clamp01(Math.abs(bey.spin) / bey.maxSpin);
       accent.active = bey.launched;

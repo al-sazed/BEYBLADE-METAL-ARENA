@@ -175,6 +175,9 @@ export class PhysicsWorld {
       // latest world transform, used by the renderer
       pos: { x, y, z },
       quat: { x: 0, y: half, z: 0, w: Math.cos(yaw / 2) },
+      // transform before the latest step, for render interpolation
+      prevPos: { x, y, z },
+      prevQuat: { x: 0, y: half, z: 0, w: Math.cos(yaw / 2) },
       vel: { x: 0, y: 0, z: 0 },
       upY: 1,
     };
@@ -269,6 +272,10 @@ export class PhysicsWorld {
   /** Advance one fixed step. */
   step(dt) {
     this.time += dt;
+    for (const bey of this.beys) {
+      Object.assign(bey.prevPos, bey.pos);
+      Object.assign(bey.prevQuat, bey.quat);
+    }
     for (const bey of this.beys) {
       if (!bey.launched) continue;
       this._applyControl(bey, dt);
