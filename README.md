@@ -16,6 +16,11 @@
 </div>
 
 ---
+## Playable Link
+
+https://beyblade-generation-2.netlify.app/
+
+---
 
 ## Overview
 
