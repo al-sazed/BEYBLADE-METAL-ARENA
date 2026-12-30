@@ -10,6 +10,8 @@ import * as THREE from 'three';
 import { makeGlowRingTexture } from './textures.js';
 import { clamp01 } from '../core/utils.js';
 
+const _q = new THREE.Quaternion();
+
 let sharedRingGlow = null;
 
 function makeHaloTexture(colorCss) {
@@ -231,10 +233,15 @@ export class BeybladeView {
   /* Posing                                                              */
   /* ------------------------------------------------------------------ */
 
-  /** Physics-synced pose. */
-  setPhysicsPose(bey) {
-    this.root.position.set(bey.pos.x, bey.pos.y, bey.pos.z);
-    this.root.quaternion.set(bey.quat.x, bey.quat.y, bey.quat.z, bey.quat.w);
+  /** @param {number} alpha 0..1, how far we are between the last two physics steps */
+  setPhysicsPose(bey, alpha = 1) {
+    const { prevPos: a, pos: b, prevQuat: p, quat: q } = bey;
+    this.root.position.set(
+      a.x + (b.x - a.x) * alpha,
+      a.y + (b.y - a.y) * alpha,
+      a.z + (b.z - a.z) * alpha,
+    );
+    this.root.quaternion.set(p.x, p.y, p.z, p.w).slerp(_q.set(q.x, q.y, q.z, q.w), alpha);
     this.activeSpin = bey.spin;
   }
 

@@ -84,32 +84,38 @@ export function buildCollisionMesh(segments = STADIUM.radialSegments) {
   for (const p of innerProfile().slice(STADIUM.bowlRings + 1)) prof.push(p);
   prof.push([0.530, 0.004], [0.560, 0.0], [0.600, 0.0]);
 
-  const rings = prof.length;
-  const positions = new Float32Array(rings * segments * 3);
-  const indices = new Uint32Array((rings - 1) * segments * 6);
-  for (let r = 0; r < rings; r++) {
-    const [rad, y] = prof[r];
-    for (let s = 0; s < segments; s++) {
-      const a = (s / segments) * Math.PI * 2;
-      const k = (r * segments + s) * 3;
-      positions[k] = Math.cos(a) * rad;
-      positions[k + 1] = y;
-      positions[k + 2] = Math.sin(a) * rad;
+  // Each ring gets only as many vertices as its size needs. A fixed count made
+  // hundreds of needle-thin triangles at the centre, where toppled tops come to
+  // rest, and contact solving there stalled the frame rate.
+  const verts = [];
+  const loops = prof.map(([rad, y]) => {
+    const n = rad === 0 ? 1 : Math.min(segments, Math.max(8, Math.round((Math.PI * 2 * rad) / 0.03)));
+    const start = verts.length / 3;
+    for (let s = 0; s < n; s++) {
+      const a = (s / n) * Math.PI * 2;
+      verts.push(Math.cos(a) * rad, y, Math.sin(a) * rad);
+    }
+    return { start, n };
+  });
+  const tris = [];
+  for (let r = 0; r < loops.length - 1; r++) {
+    const A = loops[r], B = loops[r + 1];
+    const na = A.n === 1 ? 0 : A.n;
+    // walk both loops by angle, adding one triangle per step (up-facing winding)
+    for (let i = 0, k = 0; i < na || k < B.n; ) {
+      const a = A.start + (i % A.n);
+      const c = B.start + (k % B.n);
+      if (k < B.n && (i >= na || (k + 1) / B.n <= (i + 1) / na)) {
+        tris.push(a, c, B.start + ((k + 1) % B.n));
+        k++;
+      } else {
+        tris.push(a, c, A.start + ((i + 1) % A.n));
+        i++;
+      }
     }
   }
-  let n = 0;
-  for (let r = 0; r < rings - 1; r++) {
-    for (let s = 0; s < segments; s++) {
-      const s2 = (s + 1) % segments;
-      const a = r * segments + s;
-      const b = r * segments + s2;
-      const c = (r + 1) * segments + s;
-      const d = (r + 1) * segments + s2;
-      // outward winding (up-facing on the bowl)
-      indices[n++] = a; indices[n++] = c; indices[n++] = b;
-      indices[n++] = b; indices[n++] = c; indices[n++] = d;
-    }
-  }
+  const positions = new Float32Array(verts);
+  const indices = new Uint32Array(tris);
   return { positions, indices };
 }
 
