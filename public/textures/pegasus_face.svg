@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <clipPath id="hex"><polygon points="256,10 472,132 472,380 256,502 40,380 40,132"/></clipPath>
+    <radialGradient id="bg" cx="50%" cy="42%" r="68%">
+      <stop offset="0%" stop-color="#2a86f0"/>
+      <stop offset="55%" stop-color="#1558c4"/>
+      <stop offset="100%" stop-color="#0a2c7c"/>
+    </radialGradient>
+    <linearGradient id="wing" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff4a33"/>
+      <stop offset="100%" stop-color="#cf1712"/>
+    </linearGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e9eef7"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe45c"/>
+      <stop offset="100%" stop-color="#ffb81f"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#hex)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <!-- energy swooshes -->
+    <g fill="none" stroke="#7fc4ff" stroke-linecap="round" opacity="0.28">
+      <path d="M-20 350 C 90 300, 130 180, 250 40" stroke-width="16"/>
+      <path d="M30 420 C 130 360, 150 250, 280 90" stroke-width="7"/>
+      <path d="M532 350 C 422 300, 382 180, 262 40" stroke-width="16"/>
+      <path d="M482 420 C 382 360, 362 250, 232 90" stroke-width="7"/>
+    </g>
+    <!-- left wing / mane flames -->
+    <g id="wingL" fill="url(#wing)" stroke="url(#gold)" stroke-width="13" stroke-linejoin="round">
+      <path d="M232 214 C 214 168 180 128 118 104 C 126 140 142 168 168 188 C 140 180 108 180 74 192 C 104 212 136 224 168 230 C 146 236 128 250 116 272 C 150 274 190 266 226 250 Z"/>
+      <path d="M238 196 C 232 146 210 100 170 62 C 168 98 174 130 188 158 C 166 144 142 138 112 140 C 140 162 166 190 192 226 Z" opacity="0.96"/>
+      <path d="M222 250 C 196 268 158 278 118 274 C 128 298 146 314 172 320 C 156 334 148 350 148 370 C 178 356 206 336 226 312 Z"/>
+    </g>
+    <use href="#wingL" transform="translate(512,0) scale(-1,1)"/>
+    <!-- inner orange flames -->
+    <g fill="#ff9a1f" opacity="0.9">
+      <path d="M224 212 C 206 178 176 150 140 136 C 160 158 176 182 186 210 C 168 198 146 194 124 198 C 152 212 180 226 210 236 Z"/>
+      <path d="M288 212 C 306 178 336 150 372 136 C 352 158 336 182 326 210 C 344 198 366 194 388 198 C 360 212 332 226 302 236 Z"/>
+    </g>
+    <!-- ears -->
+    <path d="M214 142 L 196 86 L 240 124 Z" fill="#ffffff" stroke="#ffd21e" stroke-width="13" stroke-linejoin="round"/>
+    <path d="M298 142 L 316 86 L 272 124 Z" fill="#ffffff" stroke="#ffd21e" stroke-width="13" stroke-linejoin="round"/>
+    <path d="M217 130 L 208 102 L 228 122 Z" fill="#e42a20"/>
+    <path d="M295 130 L 304 102 L 284 122 Z" fill="#e42a20"/>
+    <!-- face -->
+    <path d="M256 122 C 232 132 218 160 216 196 C 214 228 202 252 190 276 C 206 292 218 314 224 342 C 232 372 244 396 256 412 C 268 396 280 372 288 342 C 294 314 306 292 322 276 C 310 252 298 228 296 196 C 294 160 280 132 256 122 Z"
+          fill="url(#head)" stroke="url(#gold)" stroke-width="15" stroke-linejoin="round"/>
+    <!-- forelock -->
+    <path d="M256 116 C 248 136 246 152 252 170 C 258 156 268 148 282 146 C 288 128 278 110 256 98 Z" fill="#fff3b0" stroke="#ffd21e" stroke-width="8" stroke-linejoin="round"/>
+    <!-- eyes -->
+    <path d="M226 226 L 248 240 L 230 246 Z" fill="#0d2a78"/>
+    <path d="M286 226 L 264 240 L 282 246 Z" fill="#0d2a78"/>
+    <path d="M224 218 L 250 232" stroke="#e42a20" stroke-width="7" stroke-linecap="round"/>
+    <path d="M288 218 L 262 232" stroke="#e42a20" stroke-width="7" stroke-linecap="round"/>
+    <!-- nose / muzzle -->
+    <path d="M242 352 C 248 346 264 346 270 352 C 266 362 258 366 256 372 C 254 366 246 362 242 352 Z" fill="#e42a20"/>
+    <path d="M256 372 L 256 392" stroke="#e42a20" stroke-width="6" stroke-linecap="round"/>
+    <path d="M232 384 C 242 396 250 402 256 412 C 262 402 270 396 280 384" fill="none" stroke="#ffb81f" stroke-width="8" stroke-linecap="round"/>
+    <!-- cheek slashes -->
+    <path d="M206 286 L 226 302" stroke="#e42a20" stroke-width="8" stroke-linecap="round"/>
+    <path d="M306 286 L 286 302" stroke="#e42a20" stroke-width="8" stroke-linecap="round"/>
+  </g>
+  <polygon points="256,10 472,132 472,380 256,502 40,380 40,132" fill="none" stroke="#0a2c7c" stroke-width="10"/>
+</svg>

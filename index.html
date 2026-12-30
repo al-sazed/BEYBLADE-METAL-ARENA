@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#101a30" />
+    <meta
+      name="description"
+      content="BEYBLADE: METAL ARENA — an unofficial, fan-made 3D Beyblade battle game. Storm Pegasus 105RF versus Rock Leone 145WB in a real-time physics stadium. Built with Three.js and Rapier."
+    />
+    <title>BEYBLADE: METAL ARENA — Unofficial Fan Game</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23101a30'/%3E%3Cpath d='M32 8 52 20v24L32 56 12 44V20z' fill='none' stroke='%23e8b04a' stroke-width='3'/%3E%3Cpath d='M21 40 32 18l11 22-7-5-4 11-4-11z' fill='%23f4e8d2'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene" aria-label="Beyblade Metal Arena battle stadium"></canvas>
+      <div class="screen-fx" aria-hidden="true"></div>
+
+      <div id="ui">
+        <!-- ───────────────────────── LOADING ───────────────────────── -->
+        <section id="screen-loading" class="screen loading-screen">
+          <div class="load-inner">
+            <svg class="brand-hex" viewBox="0 0 120 120" aria-hidden="true">
+              <polygon points="60,6 104,31 104,89 60,114 16,89 16,31" fill="none" stroke="currentColor" stroke-width="3" />
+              <polygon points="60,24 88,40 88,80 60,96 32,80 32,40" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".6" />
+              <path d="M40 72 L60 32 L80 72 L66 62 L60 84 L54 62 Z" fill="currentColor" />
+            </svg>
+            <p class="kicker">Unofficial Fan Project</p>
+            <h1 class="load-title">BEYBLADE<span>METAL ARENA</span></h1>
+            <div class="load-bar"><i id="load-fill"></i></div>
+            <p class="load-status" id="load-status" role="status">Warming up the stadium…</p>
+          </div>
+        </section>
+
+        <!-- ───────────────────────── MAIN MENU ───────────────────────── -->
+        <section id="screen-menu" class="screen menu-screen is-hidden">
+          <header class="menu-top">
+            <div class="menu-logo">
+              <span class="kicker"><i></i>Metal Fight · Fan Tribute</span>
+              <h1 class="logo-type">
+                <span class="logo-main" data-text="BEYBLADE">BEYBLADE</span>
+                <span class="logo-sub">METAL ARENA</span>
+              </h1>
+            </div>
+            <button class="icon-btn" data-action="mute" data-mute-btn aria-label="Toggle sound" title="Toggle sound (M)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.7 5.8a9 9 0 0 1 0 12.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path class="mute-line" d="M16 9l5 6M21 9l-5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+          </header>
+
+          <div class="menu-bottom">
+            <div class="menu-prompt">
+              <button class="cta-btn" data-action="start" id="btn-start">
+                <span class="cta-key">ENTER</span><span class="cta-label">Press to Begin</span>
+              </button>
+              <p class="menu-sub">Storm Pegasus <b>105RF</b> <i>vs</i> Rock Leone <b>145WB</b></p>
+            </div>
+            <ul class="menu-facts">
+              <li><b>Real rigid-body physics</b><span>Rapier 3D at 360 Hz</span></li>
+              <li><b>True-scale 3D tops</b><span>Blender-authored GLB meshes</span></li>
+              <li><b>100% procedural sound</b><span>Synthesised with Web Audio</span></li>
+            </ul>
+          </div>
+
+          <footer class="menu-legal">
+            Unofficial, non-commercial fan project. BEYBLADE and its characters and products are trademarks of TOMY Company, Ltd. and/or Hasbro. Not affiliated with or endorsed by them.
+          </footer>
+        </section>
+
+        <!-- ───────────────────────── SELECT ───────────────────────── -->
+        <section id="screen-select" class="screen select-screen is-hidden">
+          <header class="select-head">
+            <p class="kicker"><i></i>Step 01 · Choose your blade</p>
+            <h2>Pick your <em>Beyblade</em></h2>
+            <p class="select-sub">Your rival takes the other blade. Each top has its own weight, tip and temper.</p>
+          </header>
+
+          <div class="bey-cards" id="bey-cards"><!-- generated from BEYBLADES data --></div>
+
+          <div class="select-foot">
+            <button class="ghost-btn" data-action="select-back"><span class="key">ESC</span> Back</button>
+            <div class="select-hints">
+              <span><span class="key">A</span><span class="key">D</span> Switch</span>
+              <span class="hint-dot"></span>
+              <span><span class="key">ENTER</span> Confirm</span>
+            </div>
+            <button class="cta-btn" data-action="confirm-select" id="btn-confirm">
+              <span class="cta-key">ENTER</span><span class="cta-label">To the Stadium</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- ───────────────────────── LAUNCH ───────────────────────── -->
+        <section id="screen-launch" class="screen launch-screen is-hidden">
+          <div class="launch-top">
+            <p class="kicker"><i></i>Step 02 · Launch</p>
+            <h2 id="launch-matchup">Storm Pegasus <em>vs</em> Rock Leone</h2>
+          </div>
+
+          <div class="launch-panel">
+            <div class="launch-col power-col">
+              <span class="launch-label">Launch Power</span>
+              <div class="meter-track" id="launch-meter">
+                <i id="launch-fill"></i>
+                <span class="meter-sweet"></span>
+                <span class="meter-ticks"></span>
+              </div>
+              <span class="launch-value" id="launch-power">0%</span>
+            </div>
+            <div class="launch-col aim-col">
+              <span class="launch-label">Aim</span>
+              <div class="aim-track">
+                <i id="launch-aim-needle"></i>
+                <span class="aim-center"></span>
+              </div>
+              <span class="launch-value" id="launch-aim">0°</span>
+            </div>
+          </div>
+
+          <div class="launch-hints">
+            <span><span class="key key-wide">SPACE</span> or hold mouse — charge</span>
+            <span><span class="key">A</span><span class="key">D</span> — aim left / right</span>
+            <span>Release to rip!</span>
+          </div>
+          <p class="launch-auto" id="launch-auto">Auto-launch in <b>9</b>s</p>
+        </section>
+
+        <!-- ───────────────────────── BATTLE HUD ───────────────────────── -->
+        <section id="screen-battle" class="screen hud-screen is-hidden">
+          <div class="hud-top">
+            <div class="hud-plate hud-player" id="hud-player">
+              <div class="plate-head">
+                <div>
+                  <span class="plate-tag" id="hud-p-tag">You · Attack</span>
+                  <h3 class="plate-name" id="hud-p-name">Storm Pegasus <small>105RF</small></h3>
+                </div>
+                <span class="plate-score" id="hud-p-pct">100%</span>
+              </div>
+              <div class="gauge gauge-spin"><label>Spin</label><div class="bar"><i id="hud-p-spin"></i></div></div>
+              <div class="gauge gauge-stamina"><label>Stamina</label><div class="bar"><i id="hud-p-stamina"></i></div></div>
+              <div class="plate-chips">
+                <span class="chip chip-rush" id="hud-p-rush">Rush</span>
+                <span class="chip chip-guard" id="hud-p-guard">Guard</span>
+              </div>
+            </div>
+
+            <div class="hud-center">
+              <span class="hud-series">Metal Arena · Solo Match</span>
+              <div class="hud-timer" id="hud-timer">0:00</div>
+              <span class="hud-clash" id="hud-clash">Clash 0</span>
+              <button class="icon-btn hud-pause" data-action="pause" aria-label="Pause match" title="Pause (Esc)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>
+              </button>
+            </div>
+
+            <div class="hud-plate hud-rival" id="hud-rival">
+              <div class="plate-head">
+                <div>
+                  <span class="plate-tag" id="hud-r-tag">Rival · Defense</span>
+                  <h3 class="plate-name" id="hud-r-name">Rock Leone <small>145WB</small></h3>
+                </div>
+                <span class="plate-score" id="hud-r-pct">100%</span>
+              </div>
+              <div class="gauge gauge-spin"><label>Spin</label><div class="bar"><i id="hud-r-spin"></i></div></div>
+              <div class="gauge gauge-stamina"><label>Stamina</label><div class="bar"><i id="hud-r-stamina"></i></div></div>
+              <div class="plate-chips">
+                <span class="chip chip-rush" id="hud-r-rush">Rush</span>
+                <span class="chip chip-guard" id="hud-r-guard">Guard</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="hud-hint" id="hud-hint">
+            <span><span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span> Steer</span>
+            <span class="hint-dot"></span>
+            <span><span class="key key-wide">SPACE</span> Rush</span>
+            <span class="hint-dot"></span>
+            <span><span class="key key-wide">SHIFT</span> Guard</span>
+            <span class="hint-dot"></span>
+            <span><span class="key">ESC</span> Pause</span>
+          </div>
+        </section>
+
+        <!-- ───────────────────────── PAUSE ───────────────────────── -->
+        <div id="modal-pause" class="modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+          <div class="modal-panel pause-panel">
+            <p class="kicker"><i></i>Match Paused</p>
+            <h2 id="pause-title">Hold the <em>spin</em>.</h2>
+            <div class="modal-actions">
+              <button class="cta-btn" data-action="resume"><span class="cta-key">ESC</span><span class="cta-label">Resume</span></button>
+              <button class="ghost-btn" data-action="restart"><span class="key">R</span> Restart Launch</button>
+              <button class="ghost-btn" data-action="change-bey"><span class="key">C</span> Change Blade</button>
+              <button class="ghost-btn" data-action="to-menu"><span class="key">Q</span> Main Menu</button>
+            </div>
+            <div class="controls-grid">
+              <div><span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span><b>Steer</b><small>Move your top across the dish</small></div>
+              <div><span class="key key-wide">SPACE</span><b>Rush</b><small>Burst toward your rival. Costs stamina.</small></div>
+              <div><span class="key key-wide">SHIFT</span><b>Guard</b><small>Absorb impacts while burning stamina.</small></div>
+              <div><span class="key key-wide">M</span><b>Sound</b><small>Toggle audio on or off.</small></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ───────────────────────── RESULT ───────────────────────── -->
+        <div id="modal-result" class="modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="result-title">
+          <div class="modal-panel result-panel">
+            <p class="kicker" id="result-kicker"><i></i>Match Complete</p>
+            <h2 class="result-title" id="result-title">VICTORY</h2>
+            <p class="result-method" id="result-method">Spin-Out Finish</p>
+            <p class="result-winner" id="result-winner">Storm Pegasus 105RF</p>
+            <div class="result-stats" id="result-stats"></div>
+            <div class="modal-actions">
+              <button class="cta-btn" data-action="rematch"><span class="cta-key">ENTER</span><span class="cta-label">Rematch</span></button>
+              <button class="ghost-btn" data-action="change-bey"><span class="key">C</span> Change Blade</button>
+              <button class="ghost-btn" data-action="to-menu"><span class="key">ESC</span> Main Menu</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ───────────────────────── TOUCH CONTROLS ───────────────────────── -->
+        <div id="touch-ui" class="touch-ui" aria-hidden="true">
+          <div id="touch-stick" class="touch-stick"><i id="touch-knob"></i></div>
+          <div class="touch-buttons">
+            <button id="touch-guard" class="touch-btn">Guard</button>
+            <button id="touch-rush" class="touch-btn touch-btn-accent">Rush</button>
+          </div>
+          <div id="touch-launch" class="touch-launch">Hold to charge · release to rip</div>
+        </div>
+
+        <div id="announce" class="announce" aria-live="polite"></div>
+
+        <div id="error-panel" class="error-panel is-hidden" role="alert">
+          <h2>Something jammed the launcher.</h2>
+          <p id="error-text">The 3D scene could not start.</p>
+          <button class="ghost-btn" data-action="reload">Reload</button>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

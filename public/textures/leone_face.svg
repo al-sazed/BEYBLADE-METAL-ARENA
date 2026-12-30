@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <clipPath id="hex"><polygon points="256,10 472,132 472,380 256,502 40,380 40,132"/></clipPath>
+    <radialGradient id="bg" cx="50%" cy="40%" r="72%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="70%" stop-color="#f1f3ec"/>
+      <stop offset="100%" stop-color="#d9ded4"/>
+    </radialGradient>
+    <linearGradient id="mane" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#43b84a"/>
+      <stop offset="100%" stop-color="#1e8a3c"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f4f8c8"/>
+      <stop offset="100%" stop-color="#d9e86a"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#hex)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <!-- subtle hex texture -->
+    <g fill="none" stroke="#cfd8c6" stroke-width="3" opacity="0.55">
+      <polygon points="70,70 96,85 96,115 70,130 44,115 44,85"/>
+      <polygon points="440,70 466,85 466,115 440,130 414,115 414,85"/>
+      <polygon points="60,380 86,395 86,425 60,440 34,425 34,395"/>
+      <polygon points="450,380 476,395 476,425 450,440 424,425 424,395"/>
+    </g>
+    <!-- lion crest: mane flames -->
+    <g fill="url(#mane)" stroke="#b9d92c" stroke-width="11" stroke-linejoin="round">
+      <path d="M152 336 C 108 330 76 304 66 268 C 92 272 116 264 132 248 C 92 236 66 206 62 170 C 92 180 120 174 138 158 C 112 132 104 98 114 66 C 140 88 166 98 192 96 C 182 66 194 38 222 22 C 230 52 246 76 270 88 C 288 62 320 48 352 52 C 344 80 344 108 356 132 C 384 122 414 126 440 146 C 412 164 394 188 388 218 C 412 228 432 250 438 280 C 410 282 388 294 374 314 C 394 340 402 372 396 404 C 368 386 340 378 312 384 C 318 352 310 320 292 296 L 220 300 Z"/>
+    </g>
+    <!-- inner mane accents -->
+    <g fill="none" stroke="#b9d92c" stroke-width="7" stroke-linecap="round" opacity="0.85">
+      <path d="M124 292 C 142 280 156 264 162 246"/>
+      <path d="M112 178 C 134 180 154 172 170 158"/>
+      <path d="M150 108 C 168 122 188 128 210 126"/>
+      <path d="M236 64 C 244 82 256 96 272 104"/>
+      <path d="M330 82 C 322 100 320 118 324 136"/>
+      <path d="M404 168 C 384 174 368 186 356 202"/>
+      <path d="M404 266 C 384 262 366 264 350 272"/>
+      <path d="M372 372 C 356 354 342 338 334 320"/>
+    </g>
+    <!-- lion head profile facing right -->
+    <path d="M196 154 C 222 128 268 122 300 140 C 316 128 342 132 350 152 C 358 170 350 188 334 198 C 330 216 340 232 358 242 C 372 250 390 252 402 246 C 408 256 404 270 392 276 C 378 282 362 278 350 270 L 342 288 C 352 296 364 302 360 314 C 356 326 336 324 322 316 C 300 330 268 332 242 316 C 222 302 208 274 204 246 C 190 222 184 184 196 154 Z"
+          fill="url(#face)" stroke="#2a9a3f" stroke-width="10" stroke-linejoin="round"/>
+    <!-- ear -->
+    <path d="M262 144 C 264 122 282 110 300 114 C 300 130 294 146 282 156 Z" fill="#f4f8c8" stroke="#2a9a3f" stroke-width="8" stroke-linejoin="round"/>
+    <!-- eye, brow, nose, mouth -->
+    <path d="M300 186 C 314 176 332 176 344 186" fill="none" stroke="#1f7c36" stroke-width="8" stroke-linecap="round"/>
+    <path d="M312 198 C 322 190 332 190 338 196 C 332 206 320 206 312 198 Z" fill="#1f7c36"/>
+    <circle cx="326" cy="197" r="3.5" fill="#ffffff"/>
+    <path d="M386 238 C 394 238 402 242 406 250 C 398 256 388 256 382 250 Z" fill="#1f7c36"/>
+    <path d="M346 268 C 356 282 360 298 356 312" fill="none" stroke="#1f7c36" stroke-width="7" stroke-linecap="round"/>
+    <path d="M322 316 C 330 306 340 304 350 304" fill="none" stroke="#1f7c36" stroke-width="6" stroke-linecap="round"/>
+    <!-- fang -->
+    <path d="M360 288 L 366 306 L 352 300 Z" fill="#ffffff" stroke="#1f7c36" stroke-width="4" stroke-linejoin="round"/>
+    <!-- cheek strokes -->
+    <path d="M238 214 C 250 220 258 230 262 244" fill="none" stroke="#8ab63a" stroke-width="7" stroke-linecap="round"/>
+    <path d="M222 256 C 236 262 246 272 252 286" fill="none" stroke="#8ab63a" stroke-width="7" stroke-linecap="round"/>
+    <!-- wordmark -->
+    <g font-family="'Arial Black','DejaVu Sans',sans-serif" font-weight="900" font-style="italic" text-anchor="middle">
+      <text x="248" y="430" font-size="88" fill="#ffffff" stroke="#ffffff" stroke-width="18" stroke-linejoin="round">LEO</text>
+      <text x="248" y="430" font-size="88" fill="#238f3c" stroke="#238f3c" stroke-width="2">LEO</text>
+      <!-- star -->
+      <path d="M410 386 L 416 402 L 433 402 L 419 412 L 424 429 L 410 418 L 396 429 L 401 412 L 387 402 L 404 402 Z" fill="#238f3c" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
+    </g>
+  </g>
+  <polygon points="256,10 472,132 472,380 256,502 40,380 40,132" fill="none" stroke="#c9cfc2" stroke-width="9"/>
+</svg>
